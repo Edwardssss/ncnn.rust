@@ -24,3 +24,8 @@ ncnn-sys = { package = "ncnn-rust-sys", path = "../ncnn-sys", version = "0.4.0" 
 
 [dev-dependencies]
 mimalloc = "0.1.52"
+
+[package.metadata.docs.rs]
+all-features = true
+targets = ["x86_64-unknown-linux-gnu"]
+rustdoc-args = ["--cfg", "docsrs"]

@@ -21,3 +21,8 @@ vulkan = []
 [build-dependencies]
 bindgen = { version = "0.73", default-features = false, features = ["logging", "runtime"] }
 cc = "1"
+
+[package.metadata.docs.rs]
+all-features = true
+targets = ["x86_64-unknown-linux-gnu"]
+rustdoc-args = ["--cfg", "docsrs"]

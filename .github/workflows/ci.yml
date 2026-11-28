@@ -185,6 +185,13 @@ jobs:
           LD_LIBRARY_PATH: ${{ env.NCNN_INSTALL_DIR }}/lib
         run: cargo doc --workspace --no-deps
 
+      - name: Check docs.rs build
+        if: runner.os == 'Linux'
+        env:
+          DOCS_RS: "1"
+          RUSTDOCFLAGS: -D warnings
+        run: env -u NCNN_INSTALL_DIR cargo doc --workspace --no-deps --all-features
+
       # The generated INT8/operator fixtures compare Rust against a standalone C++
       # reference built from the same SDK, without downloading trained models.
       - name: Model regression (generated fixtures)

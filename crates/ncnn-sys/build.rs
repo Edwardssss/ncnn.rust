@@ -1,6 +1,15 @@
 use std::{env, path::PathBuf};
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=DOCS_RS");
+    println!("cargo:rerun-if-changed=pregenerated/bindings_docsrs.rs");
+    if env::var_os("DOCS_RS").is_some() {
+        let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("bindings.rs");
+        std::fs::copy("pregenerated/bindings_docsrs.rs", out)
+            .expect("Copy pregenerated docs.rs bindings");
+        return;
+    }
+
     for key in [
         "NCNN_INSTALL_DIR",
         "NCNN_LINK_KIND",
