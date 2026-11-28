@@ -237,17 +237,10 @@ API 文档由 `.github/workflows/docs.yml` 在每次推送到默认分支时生�
 <https://edwardssss.github.io/ncnn.rust/ncnn_rust/>。docs.rs 无法构建本工作区：其沙箱没有 ncnn SDK，
 而构建脚本需要针对已安装的头文件编译 C++ 适配层，缺少 `NCNN_INSTALL_DIR` 会在 rustdoc 启动前失败。
 
-- [文档索引](docs/README.md)
 - [安全契约](docs/contracts.md)
-- [原生 ABI 与适配层决策](docs/native-abi.md)
-- [层覆盖](docs/layer-coverage.md)
 - [支持的平台](docs/support-matrix.md)
-- [故障排查](docs/troubleshooting.md)
-- [迁移说明](docs/migration.md)
-- [证据历史](docs/evidence-history.md)
 - [性能](docs/performance.md)
-- [高级 CPU 适配层](docs/advanced-cpu.md)
-- [模型夹具](docs/model-fixtures.md)
+- [故障排查](docs/troubleshooting.md)
 - [变更日志](CHANGELOG.md)
 - [安全策略](SECURITY.md)
 - [参与贡献](CONTRIBUTING.md)

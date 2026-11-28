@@ -135,8 +135,8 @@ Prose and code comments are written in English as declarative statements about w
 Text that explains why a reader might be surprised, or that apologises for a limitation, belongs in
 `docs/` next to the contract it qualifies, not in a comment.
 
-`docs/README.md` lists every page. A new page is added to that map, to the documentation list in
-both READMEs and to `CHANGELOG.md` in the same pull request.
+`README.md` and `README_zh.md` list every page in `docs/`. A new page is added to the
+documentation list in both READMEs and to `CHANGELOG.md` in the same pull request.
 
 ## Dependencies
 
@@ -149,7 +149,7 @@ Two axes move independently, and each lands as its own pull request so a failure
   carrying the workspace version: it never resolves from the registry inside this workspace, and the
   release workflow publishes the two packages in order because the published metadata does.
 - **The ncnn SDK.** `ci/ncnn-versions.json` names the pinned release and the neighbours the monthly
-  matrix builds. Moving the pin follows `docs/migration.md` and never shares a pull request with a
+  matrix builds. Moving the pin follows `docs/support-matrix.md` and never shares a pull request with a
   crate dependency update. Features do not select the SDK: `NCNN_INSTALL_DIR` does, and every job
   builds it through `tools/build-ncnn-sdk.py` so the patches in `tools/patches/` always apply.
 - **The toolchain floor.** `rust-version` moves separately from both. Raising it drops a runtime

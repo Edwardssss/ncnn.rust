@@ -261,17 +261,10 @@ and published at <https://edwardssss.github.io/ncnn.rust/ncnn_rust/>. docs.rs ca
 workspace: its sandbox has no ncnn SDK, and the build script compiles C++ adapters against the
 installed headers, so a missing `NCNN_INSTALL_DIR` fails before rustdoc starts.
 
-- [Documentation map](docs/README.md)
 - [Safety contracts](docs/contracts.md)
-- [Native ABI and adapter decisions](docs/native-abi.md)
-- [Layer coverage](docs/layer-coverage.md)
 - [Supported platforms](docs/support-matrix.md)
-- [Troubleshooting](docs/troubleshooting.md)
-- [Migration notes](docs/migration.md)
-- [Evidence history](docs/evidence-history.md)
 - [Performance](docs/performance.md)
-- [Advanced CPU adapters](docs/advanced-cpu.md)
-- [Model fixtures](docs/model-fixtures.md)
+- [Troubleshooting](docs/troubleshooting.md)
 - [Changelog](CHANGELOG.md)
 - [Security policy](SECURITY.md)
 - [Contributing](CONTRIBUTING.md)
