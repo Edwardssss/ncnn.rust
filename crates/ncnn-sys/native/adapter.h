@@ -51,6 +51,7 @@ extern "C"
     int ncnn_rs_mat_normalize_in_place(ncnn_mat_t mat, const float* mean, const float* norm);
     int ncnn_rs_mat_read_f32(ncnn_mat_t mat, float* out, size_t count);
     int ncnn_rs_mat_read_typed(ncnn_mat_t mat, int kind, float* out, size_t count);
+    int ncnn_rs_mat_read_i8(ncnn_mat_t mat, signed char* out, size_t count);
     int ncnn_rs_mat_copy_typed(int kind, const unsigned char* data, size_t size, int dims, const int* shape, ncnn_mat_t* out);
     int ncnn_rs_extractor_extract_stored(ncnn_extractor_t ex, const char* name, int type, ncnn_mat_t* out);
     int ncnn_rs_extractor_extract_stored_index(ncnn_extractor_t ex, int index, int type, ncnn_mat_t* out);

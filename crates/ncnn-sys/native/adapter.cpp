@@ -483,6 +483,43 @@ extern "C" int ncnn_rs_mat_read_typed(ncnn_mat_t mat, int kind, float* out, size
     }
     return 0;
 }
+extern "C" int ncnn_rs_mat_read_i8(ncnn_mat_t mat, signed char* out, size_t count)
+{
+    if (!mat || !out)
+        return -1;
+    const ncnn::Mat& m = *(ncnn::Mat*)mat;
+    if (m.elempack <= 0 || m.elemsize != (size_t)m.elempack)
+        return -1;
+    if (m.n <= 0 || m.w <= 0 || m.h <= 0 || m.d <= 0 || m.c <= 0 || !m.data)
+        return -1;
+    size_t pixels = 1;
+    for (int extent : {m.w, m.h, m.d})
+    {
+        if ((size_t)extent > SIZE_MAX / pixels)
+            return -1;
+        pixels *= (size_t)extent;
+    }
+    const size_t per_channel = pixels * (size_t)m.elempack;
+    if ((size_t)m.c > SIZE_MAX / per_channel || (size_t)m.n > SIZE_MAX / ((size_t)m.c * per_channel))
+        return -1;
+    if (count != (size_t)m.c * per_channel * (size_t)m.n)
+        return -1;
+    if (m.n == 1 && m.cstep * m.elemsize == per_channel)
+    {
+        // Unpadded channels form one contiguous run.
+        memcpy(out, m.data, count);
+        return 0;
+    }
+    for (int b = 0; b < m.n; b++)
+    {
+        for (int q = 0; q < m.c; q++)
+        {
+            const unsigned char* base = (const unsigned char*)m.data + ((size_t)b * m.nstep + (size_t)q * m.cstep) * m.elemsize;
+            memcpy(out + ((size_t)b * m.c + q) * per_channel, base, per_channel);
+        }
+    }
+    return 0;
+}
 // The counterpart of the typed reader: one element width per tensor, filled plane by plane so
 // the channel padding ncnn reserves stays untouched.
 extern "C" int ncnn_rs_mat_copy_typed(int kind, const unsigned char* data, size_t size, int dims, const int* s, ncnn_mat_t* out)

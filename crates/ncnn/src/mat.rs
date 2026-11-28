@@ -592,11 +592,24 @@ impl Mat {
     /// reads the storage as `I8`: a stored `200` returns `-56`. Read unsigned one-byte
     /// storage with [`to_f32_typed(ElementKind::U8)`](Self::to_f32_typed) instead.
     pub fn to_i8(&self) -> Result<Vec<i8>> {
-        Ok(self
-            .to_f32_typed(ElementKind::I8)?
-            .into_iter()
-            .map(|value| value as i8)
-            .collect())
+        let info = self.info();
+        let stored = info.elempack.max(1) as usize;
+        if info.elemsize != stored {
+            return Err(Error::invalid(format!(
+                "Tensor stores {} bytes per element, so it is not {} storage; read it with the matching kind, or extract it with FP32 conversion",
+                info.elemsize,
+                ElementKind::I8.label()
+            )));
+        }
+        let count = self.logical_count(&info)?;
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        let mut values = Vec::<i8>::with_capacity(count);
+        status(unsafe { sys::ncnn_rs_mat_read_i8(self.raw, values.as_mut_ptr(), count) })?;
+        // SAFETY: `ncnn_rs_mat_read_i8` initializes all `count` bytes before returning `Ok`.
+        unsafe { values.set_len(count) };
+        Ok(values)
     }
     fn logical_count(&self, info: &TensorInfo) -> Result<usize> {
         if info.n <= 0 || info.w <= 0 || info.h <= 0 || info.d <= 0 || info.c <= 0 {
