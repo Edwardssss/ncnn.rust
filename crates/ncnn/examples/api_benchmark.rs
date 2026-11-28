@@ -392,6 +392,7 @@ fn preprocessing(iterations: usize, elements: usize) -> Result<(), Box<dyn std::
     let identity = [1.0f32, 0.0, 0.0, 0.0, 1.0, 0.0];
     let field = Mat::from_f32(&channel[..side * side * 3], &[side, side, 3])?;
     let mut image = vec![0u8; side * side * 3];
+    let mut consuming = Some(Mat::from_f32(&channel, &[elements])?);
 
     let mut cases: Vec<(&str, Box<dyn FnMut() -> ncnn::Result<()>>)> = vec![
         (
@@ -419,8 +420,9 @@ fn preprocessing(iterations: usize, elements: usize) -> Result<(), Box<dyn std::
         (
             "reshape-consuming",
             Box::new(|| {
-                let tensor = unsafe { Mat::from_external(&values, &[elements])? };
-                black_box(tensor.into_reshape(&[elements])?.info().w);
+                let tensor = consuming.take().unwrap().into_reshape(&[elements])?;
+                black_box(tensor.info().w);
+                consuming = Some(tensor);
                 Ok(())
             }),
         ),
