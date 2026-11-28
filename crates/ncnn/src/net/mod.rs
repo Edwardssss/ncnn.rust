@@ -282,6 +282,7 @@ pub struct Net {
     /// the explicit `Drop` impl runs first and the fields drop afterwards.
     pools: Option<NetPools>,
     custom_blob_allocator: bool,
+    light_mode: bool,
     _thread: PhantomData<Rc<()>>,
 }
 /// Holds the pools a network installed through [`NetBuilder::reuse_blob_memory`].
@@ -634,6 +635,7 @@ impl Net {
             shared_blobs: RefCell::new(None),
             pools: None,
             custom_blob_allocator: false,
+            light_mode: false,
             _thread: PhantomData,
         })
     }
@@ -662,6 +664,7 @@ impl Net {
             .low_copy
             .set(self.guard.low_copy.get() && options.low_copy.get());
         self.custom_blob_allocator = options.custom_blob_allocator.get();
+        self.light_mode = options.get(crate::CpuOption::LightMode)? != 0;
         Ok(())
     }
     /// Replaces the graph from parameter data, a file or a reader.
@@ -945,8 +948,11 @@ impl Net {
                 "Load parameters and weights before extraction",
             ));
         }
-        // Read the option before the handle exists, so a failed read leaves nothing to release.
-        let net_light_mode = self.option(crate::CpuOption::LightMode)? != 0;
+        let net_light_mode = if self.guard.low_copy.get() {
+            self.light_mode
+        } else {
+            self.option(crate::CpuOption::LightMode)? != 0
+        };
         if net_light_mode {
             reject_light_mode(self)?;
         }

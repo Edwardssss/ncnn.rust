@@ -1,4 +1,8 @@
-use std::{borrow::Cow, ffi::NulError, fmt};
+use std::{
+    borrow::Cow,
+    ffi::{c_char, CString, NulError},
+    fmt,
+};
 
 #[derive(Debug)]
 #[non_exhaustive]
@@ -70,5 +74,30 @@ pub(crate) fn status(code: i32) -> Result<()> {
         Ok(())
     } else {
         Err(Error::Native(code))
+    }
+}
+
+/// Stack-buffered C string for short endpoint names to avoid per-request heap allocation.
+pub(crate) enum StackCString {
+    Stack([u8; 64]),
+    Heap(CString),
+}
+
+impl StackCString {
+    pub(crate) fn new(s: &str) -> Result<Self> {
+        let bytes = s.as_bytes();
+        if bytes.len() < 64 && !bytes.contains(&0) {
+            let mut buf = [0u8; 64];
+            buf[..bytes.len()].copy_from_slice(bytes);
+            return Ok(Self::Stack(buf));
+        }
+        Ok(Self::Heap(CString::new(s)?))
+    }
+
+    pub(crate) fn as_ptr(&self) -> *const c_char {
+        match self {
+            Self::Stack(buf) => buf.as_ptr().cast(),
+            Self::Heap(s) => s.as_ptr(),
+        }
     }
 }

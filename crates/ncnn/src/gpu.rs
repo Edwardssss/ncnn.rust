@@ -126,12 +126,11 @@ impl Device {
     }
 }
 
-use crate::{error::status, Mat, Net};
-use std::{
-    cell::Cell,
-    ffi::{c_void, CString},
-    path::Path,
+use crate::{
+    error::{status, StackCString},
+    Mat, Net,
 };
+use std::{cell::Cell, ffi::c_void, path::Path};
 
 /// A thread-affine allocator arena retained by all of its resident tensors.
 #[derive(Clone)]
@@ -377,7 +376,7 @@ impl<'a> Command<'a> {
                 "Inputs cannot change after recording outputs",
             ));
         }
-        let name = CString::new(name)?;
+        let name = StackCString::new(name)?;
         self.inputs.push(tensor);
         let result =
             status(unsafe { sys::ncnn_rs_gpu_command_input(self.raw, name.as_ptr(), tensor.raw) });
@@ -393,7 +392,7 @@ impl<'a> Command<'a> {
         if self.failed {
             return Err(Error::invalid("Recording failed and must be cancelled"));
         }
-        let name = CString::new(name)?;
+        let name = StackCString::new(name)?;
         self.recorded = true;
         let raw = unsafe { sys::ncnn_rs_gpu_command_extract(self.raw, name.as_ptr()) };
         match self.allocator.tensor(raw, "Vulkan command output") {

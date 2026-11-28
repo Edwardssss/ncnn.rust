@@ -648,7 +648,15 @@ impl Mat {
     /// is what makes a steady-state loop allocation-free. A caller that wants this tensor alone
     /// clears the vector first.
     pub fn to_f32_into(&self, out: &mut Vec<f32>) -> Result<()> {
-        let count = self.f32_copy_count()?;
+        let info = self.info();
+        self.to_f32_into_with_info(&info, out)
+    }
+    pub(crate) fn to_f32_into_with_info(
+        &self,
+        info: &TensorInfo,
+        out: &mut Vec<f32>,
+    ) -> Result<()> {
+        let count = Self::f32_copy_count_from(info)?;
         let start = out.len();
         let end = start
             .checked_add(count)
@@ -724,7 +732,9 @@ impl Mat {
         }
     }
     fn f32_layout(&self) -> Result<(TensorInfo, usize)> {
-        let info = self.info();
+        self.f32_layout_from(self.info())
+    }
+    fn f32_layout_from(&self, info: TensorInfo) -> Result<(TensorInfo, usize)> {
         let (_, plane) = shape(&[info.w as usize, info.h as usize, info.d as usize])?;
         if info.elemsize != 4
             || info.elempack != 1
@@ -743,7 +753,9 @@ impl Mat {
         Ok((info, plane))
     }
     fn f32_copy_count(&self) -> Result<usize> {
-        let m = self.info();
+        Self::f32_copy_count_from(&self.info())
+    }
+    fn f32_copy_count_from(m: &TensorInfo) -> Result<usize> {
         if m.elemsize != 4 || m.elempack != 1 || m.n <= 0 {
             return Err(Error::invalid(format!(
                 "FP32 copies need unpacked 32-bit storage but the tensor stores {} bytes per element with pack {}; extract it with stored storage and read it with to_f32_typed or to_i8",
@@ -901,7 +913,7 @@ impl Mat {
                 "Normalization requires one value per channel",
             ));
         }
-        self.f32_layout()?;
+        self.f32_layout_from(m)?;
         let mut raw = std::ptr::null_mut();
         unsafe {
             status(sys::ncnn_rs_mat_normalized(
@@ -939,7 +951,7 @@ impl Mat {
                 "Normalization requires one value per channel",
             ));
         }
-        self.f32_layout()?;
+        self.f32_layout_from(m)?;
         status(unsafe {
             sys::ncnn_rs_mat_normalize_in_place(
                 self.raw,

@@ -1,10 +1,13 @@
 //! Extractor operations, scoped outputs and guard lifetime rules.
 
-use crate::{error::status_at, sys, Error, Mat, Result};
+use crate::{
+    error::{status_at, StackCString},
+    sys, Error, Mat, Result,
+};
 
 use super::{BlobId, Endpoint, FinalOutput, Net};
 use crate::net::blob::BlobKind;
-use std::{cell::Cell, ffi::CString, marker::PhantomData};
+use std::{cell::Cell, marker::PhantomData};
 
 /// Runs one request against a borrowed network.
 ///
@@ -56,14 +59,14 @@ pub enum TensorWidth {
 }
 
 enum Target {
-    Named(CString),
+    Named(StackCString),
     Indexed(i32),
 }
 
 impl Extractor<'_> {
     fn resolve(&self, endpoint: Endpoint<'_>, output: bool) -> Result<Target> {
         match endpoint {
-            Endpoint::Name(name) => Ok(Target::Named(CString::new(name)?)),
+            Endpoint::Name(name) => Ok(Target::Named(StackCString::new(name)?)),
             Endpoint::Index(index) => {
                 self.ensure_exposed_index(index, !output)?;
                 Ok(Target::Indexed(index))
@@ -510,7 +513,7 @@ impl Extractor<'_> {
         let target = self.resolve(endpoint.into(), true)?;
         let mat = self.extract_native(&target, false)?;
         let info = mat.info();
-        mat.to_f32_into(buffer)?;
+        mat.to_f32_into_with_info(&info, buffer)?;
         Ok(info)
     }
     /// Exposes advanced access and permanently disables this extractor's guards.
