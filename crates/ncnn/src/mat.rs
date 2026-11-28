@@ -577,13 +577,15 @@ impl Mat {
             )));
         }
         let count = self.logical_count(&info)?;
-        let mut values = vec![0f32; count];
         if count == 0 {
-            return Ok(values);
+            return Ok(Vec::new());
         }
+        let mut values = Vec::<f32>::with_capacity(count);
         status(unsafe {
-            sys::ncnn_rs_mat_read_typed(self.raw, kind.code(), values.as_mut_ptr(), values.len())
+            sys::ncnn_rs_mat_read_typed(self.raw, kind.code(), values.as_mut_ptr(), count)
         })?;
+        // SAFETY: `ncnn_rs_mat_read_typed` initializes all `count` floats before returning `Ok`.
+        unsafe { values.set_len(count) };
         Ok(values)
     }
     /// Copies signed 8-bit quantized values without going through FP32 storage.

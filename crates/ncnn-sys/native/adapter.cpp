@@ -399,56 +399,6 @@ static size_t rs_element_bytes(int kind)
         return 0;
     }
 }
-static float rs_element_to_f32(const unsigned char* p, int kind)
-{
-    switch (kind)
-    {
-    case 0:
-    {
-        float v;
-        memcpy(&v, p, sizeof(v));
-        return v;
-    }
-    case 1:
-    {
-        unsigned short v;
-        memcpy(&v, p, sizeof(v));
-        return ncnn::float16_to_float32(v);
-    }
-    case 2:
-    {
-        unsigned short v;
-        memcpy(&v, p, sizeof(v));
-        return ncnn::bfloat16_to_float32(v);
-    }
-    case 3:
-    {
-        signed char v;
-        memcpy(&v, p, sizeof(v));
-        return (float)v;
-    }
-    case 4:
-    {
-        unsigned char v;
-        memcpy(&v, p, sizeof(v));
-        return (float)v;
-    }
-    case 5:
-    {
-        short v;
-        memcpy(&v, p, sizeof(v));
-        return (float)v;
-    }
-    case 6:
-    {
-        int v;
-        memcpy(&v, p, sizeof(v));
-        return (float)v;
-    }
-    default:
-        return 0.f;
-    }
-}
 extern "C" int ncnn_rs_mat_read_typed(ncnn_mat_t mat, int kind, float* out, size_t count)
 {
     if (!mat || !out)
@@ -477,8 +427,53 @@ extern "C" int ncnn_rs_mat_read_typed(ncnn_mat_t mat, int kind, float* out, size
         {
             const unsigned char* base = (const unsigned char*)m.data + ((size_t)b * m.nstep + (size_t)q * m.cstep) * m.elemsize;
             float* dst = out + ((size_t)b * m.c + q) * per_channel;
-            for (size_t i = 0; i < per_channel; i++)
-                dst[i] = rs_element_to_f32(base + i * element_bytes, kind);
+            switch (kind)
+            {
+            case 0:
+                memcpy(dst, base, per_channel * sizeof(float));
+                break;
+            case 1:
+            {
+                const unsigned short* src = (const unsigned short*)base;
+                for (size_t i = 0; i < per_channel; i++)
+                    dst[i] = ncnn::float16_to_float32(src[i]);
+                break;
+            }
+            case 2:
+            {
+                const unsigned short* src = (const unsigned short*)base;
+                for (size_t i = 0; i < per_channel; i++)
+                    dst[i] = ncnn::bfloat16_to_float32(src[i]);
+                break;
+            }
+            case 3:
+            {
+                const signed char* src = (const signed char*)base;
+                for (size_t i = 0; i < per_channel; i++)
+                    dst[i] = (float)src[i];
+                break;
+            }
+            case 4:
+                for (size_t i = 0; i < per_channel; i++)
+                    dst[i] = (float)base[i];
+                break;
+            case 5:
+            {
+                const short* src = (const short*)base;
+                for (size_t i = 0; i < per_channel; i++)
+                    dst[i] = (float)src[i];
+                break;
+            }
+            case 6:
+            {
+                const int* src = (const int*)base;
+                for (size_t i = 0; i < per_channel; i++)
+                    dst[i] = (float)src[i];
+                break;
+            }
+            default:
+                return -1;
+            }
         }
     }
     return 0;
