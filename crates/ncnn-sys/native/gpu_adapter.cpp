@@ -309,15 +309,30 @@ extern "C"
         try
         {
             RsGpuCommand* c = (RsGpuCommand*)p;
-            ncnn::VkMat copy;
-            c->compute.record_clone(((RsGpuTensor*)t)->mat, copy, c->allocator->option());
-            if (copy.empty())
-                return -1;
-            ncnn::VkMat converted;
-            c->allocator->device->convert_packing(copy, converted, 1, c->inference_option.use_fp16_storage ? 2 : 1, c->compute, c->inference_option);
-            c->retained.push_back(copy);
-            c->retained.push_back(converted);
-            return c->extractor.input(name, converted);
+            const ncnn::VkMat& src = ((RsGpuTensor*)t)->mat;
+            ncnn::VkMat submitted;
+            if (c->inference_option.use_fp16_storage)
+            {
+                c->allocator->device->convert_packing(src, submitted, 1, 2, c->compute, c->inference_option);
+                if (submitted.empty())
+                    return -1;
+                if (submitted.data == src.data)
+                {
+                    ncnn::VkMat copy;
+                    c->compute.record_clone(src, copy, c->allocator->option());
+                    if (copy.empty())
+                        return -1;
+                    submitted = copy;
+                }
+            }
+            else
+            {
+                c->compute.record_clone(src, submitted, c->allocator->option());
+                if (submitted.empty())
+                    return -1;
+            }
+            c->retained.push_back(submitted);
+            return c->extractor.input(name, submitted);
         }
         catch (...)
         {
@@ -337,9 +352,17 @@ extern "C"
             }
             ncnn::VkMat fp32;
             c->allocator->device->convert_packing(output, fp32, 1, 1, c->compute, c->allocator->option());
+            if (fp32.empty())
+                return 0;
             c->retained.push_back(output);
-            c->retained.push_back(fp32);
-            c->compute.record_clone(fp32, t->mat, c->allocator->option());
+            if (fp32.data == output.data)
+            {
+                c->compute.record_clone(fp32, t->mat, c->allocator->option());
+            }
+            else
+            {
+                t->mat = fp32;
+            }
             if (t->mat.empty())
             {
                 return 0;
