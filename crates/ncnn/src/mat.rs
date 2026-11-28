@@ -1240,7 +1240,7 @@ impl Mat {
     /// Borrows the native handle without transferring ownership.
     ///
     /// Unsafe native writers must preserve Rust tensor borrows, including output
-    /// guard borrows if this storage is later transferred with `input_owned`.
+    /// guard borrows if this storage is later transferred with `input`.
     /// Returns the native handle. The caller keeps it alive exactly as long as this Mat.
     pub fn as_raw(&self) -> sys::ncnn_mat_t {
         self.raw
@@ -1306,7 +1306,7 @@ impl MatView<'_> {
     pub fn to_f32(&self) -> Result<Vec<f32>> {
         self.mat.to_f32()
     }
-    /// Replaces the vector contents with logical FP32 elements.
+    /// Appends logical FP32 elements to the vector.
     pub fn to_f32_into(&self, buffer: &mut Vec<f32>) -> Result<()> {
         self.mat.to_f32_into(buffer)
     }
@@ -1338,7 +1338,7 @@ impl ReshapeView<'_> {
     pub fn channel_f32(&self, channel: usize) -> Result<&[f32]> {
         self.mat.channel_f32(channel)
     }
-    /// Replaces the vector contents with logical FP32 elements.
+    /// Appends logical FP32 elements to the vector.
     pub fn to_f32_into(&self, buffer: &mut Vec<f32>) -> Result<()> {
         self.mat.to_f32_into(buffer)
     }

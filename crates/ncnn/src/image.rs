@@ -287,7 +287,7 @@ pub fn warp_affine(
     Ok(out)
 }
 
-/// Applies an EXIF orientation (1鈥?), returning bytes and output dimensions.
+/// Applies an EXIF orientation (1..=8), returning bytes and output dimensions.
 pub fn orient(
     data: &[u8],
     size: (usize, usize),

@@ -38,7 +38,7 @@ impl DataReader {
         let path = std::ffi::CString::new(text)?;
         let raw = unsafe { sys::ncnn_rs_reader_file(path.as_ptr()) };
         if raw.is_null() {
-            return Err(Error::Native(-100));
+            return Err(Error::NativeAt("open file reader", -100));
         }
         Ok(Self {
             raw,
