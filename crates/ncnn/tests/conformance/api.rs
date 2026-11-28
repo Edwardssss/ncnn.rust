@@ -1106,3 +1106,76 @@ fn affine_helpers_place_and_warp_pixels() {
     .unwrap();
     assert!(blank.contains(&7), "the border fills");
 }
+
+#[test]
+fn into_reshape_clones_external_storage() {
+    let source = vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let external = unsafe { Mat::from_external(&source, &[6]).unwrap() };
+    let mut reshaped = external.into_reshape(&[2, 3]).unwrap();
+    reshaped.fill(99.0).unwrap();
+    assert_eq!(source, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    assert_eq!(reshaped.to_f32().unwrap(), [99.0; 6]);
+}
+
+#[test]
+fn custom_blob_allocator_outputs_survive_pool_drop() {
+    let options_output = {
+        let mut options = ncnn_rust::Options::new().unwrap();
+        let blobs = Pool::new().unwrap();
+        unsafe {
+            options.set_blob_allocator(&blobs).unwrap();
+        }
+        let net = ncnn_rust::NetBuilder::with_options(options)
+            .threads(1)
+            .unwrap()
+            .load_bytes(PARAM, &[])
+            .unwrap();
+        let (input_a, input_b) = operands();
+        let mut extractor = net.extractor().unwrap();
+        extractor.input("a", input_a).unwrap();
+        extractor.input("b", input_b).unwrap();
+        let mat = extractor.extract_mat("sum", TensorWidth::Fp32).unwrap();
+        drop(extractor);
+        drop(net);
+        drop(blobs);
+        mat
+    };
+    assert_eq!(options_output.to_f32().unwrap(), [5., 7., 9.]);
+
+    let extractor_output = {
+        let net = sum_net();
+        let blobs = Pool::new().unwrap();
+        let mut extractor = net.extractor().unwrap();
+        unsafe {
+            extractor.set_blob_allocator(&blobs);
+        }
+        let (input_a, input_b) = operands();
+        extractor.input("a", input_a).unwrap();
+        extractor.input("b", input_b).unwrap();
+        let guard = extractor.extract("sum", TensorWidth::Fp32).unwrap();
+        let mat = guard.into_mat().unwrap();
+        drop(extractor);
+        drop(net);
+        drop(blobs);
+        mat
+    };
+    assert_eq!(extractor_output.to_f32().unwrap(), [5., 7., 9.]);
+}
+
+#[test]
+fn passthrough_graph_resolves_shared_input_output_blob() {
+    let net = ncnn_rust::NetBuilder::with_options(ncnn_rust::Options::new().unwrap())
+        .threads(1)
+        .unwrap()
+        .load_bytes("7767517\n1 1\nInput x 0 1 x\n", &[])
+        .unwrap();
+    let id = net.resolve_blob("x").unwrap();
+    let mut extractor = net.extractor().unwrap();
+    extractor
+        .input(&id, Mat::from_f32(&[1.0, 2.0, 3.0], &[3]).unwrap())
+        .unwrap();
+    assert_eq!(
+        extractor.extract_owned(&id).unwrap().values,
+        [1.0, 2.0, 3.0]
+    );
+}

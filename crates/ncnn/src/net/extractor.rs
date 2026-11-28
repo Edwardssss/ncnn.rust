@@ -84,7 +84,7 @@ impl Extractor<'_> {
                 "Blob identifier belongs to another graph or an earlier load",
             ));
         }
-        if blob.kind() != kind {
+        if blob.kind() != kind && blob.kind() != BlobKind::Both {
             return Err(Error::invalid(
                 "Blob identifier was resolved for the other endpoint kind",
             ));
@@ -327,7 +327,10 @@ impl Extractor<'_> {
     /// [`NetBuilder::reuse_blob_memory`](crate::NetBuilder::reuse_blob_memory) hands back a tensor
     /// inside the network's pools, and a borrowed input hands back storage the caller manages.
     fn keeps_extracted_storage(&self) -> bool {
-        !self._net.reuses_blob_memory() && !self.borrowed_input.get()
+        !self._net.reuses_blob_memory()
+            && !self._net.has_custom_blob_allocator()
+            && self.blob_allocator.is_none()
+            && !self.borrowed_input.get()
     }
     /// Returns the storage ncnn handed out, or a copy when this extractor cannot keep it.
     fn own_extracted(&self, mat: Mat) -> Result<Mat> {

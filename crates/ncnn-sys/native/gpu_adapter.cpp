@@ -372,6 +372,8 @@ extern "C"
             int code = ncnn::get_gpu_device(index)->get_pipeline_cache()->save_cache(bytes);
             if (code != 0)
                 return code;
+            if (bytes.empty())
+                return 0;
             *data = (unsigned char*)malloc(bytes.size());
             if (!*data)
                 return -1;

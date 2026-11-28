@@ -811,13 +811,14 @@ impl Mat {
                 "Reshape requires matching unpacked dimensions",
             ));
         }
+        let independent = i32::from(self.provenance != Provenance::Owned);
         let mut raw = std::ptr::null_mut();
         let result = unsafe {
             let code = sys::ncnn_rs_mat_reshape(
                 self.raw,
                 dimensions.len() as i32,
                 s.as_ptr(),
-                0,
+                independent,
                 &mut raw,
             );
             if code == 0 {

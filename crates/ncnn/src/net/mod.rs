@@ -281,6 +281,7 @@ pub struct Net {
     /// network frees its blobs through them while it is destroyed, so these fields outlive `raw`:
     /// the explicit `Drop` impl runs first and the fields drop afterwards.
     pools: Option<NetPools>,
+    custom_blob_allocator: bool,
     _thread: PhantomData<Rc<()>>,
 }
 /// Holds the pools a network installed through [`NetBuilder::reuse_blob_memory`].
@@ -468,6 +469,9 @@ impl Net {
     pub fn reuses_blob_memory(&self) -> bool {
         self.pools.is_some()
     }
+    pub(crate) fn has_custom_blob_allocator(&self) -> bool {
+        self.custom_blob_allocator
+    }
     /// Borrows the layer the loaded graph holds at `index`.
     ///
     /// [`layers`](Self::layers) describes the same layer without handing out a handle. The returned
@@ -629,6 +633,7 @@ impl Net {
             device: None,
             shared_blobs: RefCell::new(None),
             pools: None,
+            custom_blob_allocator: false,
             _thread: PhantomData,
         })
     }
@@ -656,6 +661,7 @@ impl Net {
         self.guard
             .low_copy
             .set(self.guard.low_copy.get() && options.low_copy.get());
+        self.custom_blob_allocator = options.custom_blob_allocator.get();
         Ok(())
     }
     /// Replaces the graph from parameter data, a file or a reader.
@@ -814,42 +820,38 @@ impl Net {
                 "Load the graph and weights before resolving blobs",
             ));
         }
-        for output in [false, true] {
-            let count = unsafe {
-                if output {
-                    sys::ncnn_net_get_output_count(self.raw)
-                } else {
-                    sys::ncnn_net_get_input_count(self.raw)
-                }
-            };
-            for slot in 0..count {
-                let ptr = unsafe {
-                    if output {
-                        sys::ncnn_net_get_output_name(self.raw, slot)
-                    } else {
-                        sys::ncnn_net_get_input_name(self.raw, slot)
-                    }
-                };
-                if !ptr.is_null() && unsafe { CStr::from_ptr(ptr) }.to_bytes() == name.as_bytes() {
-                    let index = unsafe {
-                        if output {
-                            sys::ncnn_net_get_output_index(self.raw, slot)
-                        } else {
-                            sys::ncnn_net_get_input_index(self.raw, slot)
-                        }
-                    };
-                    if index >= 0 {
-                        let kind = if output {
-                            BlobKind::Output
-                        } else {
-                            BlobKind::Input
-                        };
-                        return Ok(BlobId::new(self.graph.clone(), index, kind));
-                    }
+        let mut input_index = None;
+        let input_count = unsafe { sys::ncnn_net_get_input_count(self.raw) };
+        for slot in 0..input_count {
+            let ptr = unsafe { sys::ncnn_net_get_input_name(self.raw, slot) };
+            if !ptr.is_null() && unsafe { CStr::from_ptr(ptr) }.to_bytes() == name.as_bytes() {
+                let index = unsafe { sys::ncnn_net_get_input_index(self.raw, slot) };
+                if index >= 0 {
+                    input_index = Some(index);
+                    break;
                 }
             }
         }
-        Err(Error::invalid("Unknown graph input or output"))
+        let mut output_index = None;
+        let output_count = unsafe { sys::ncnn_net_get_output_count(self.raw) };
+        for slot in 0..output_count {
+            let ptr = unsafe { sys::ncnn_net_get_output_name(self.raw, slot) };
+            if !ptr.is_null() && unsafe { CStr::from_ptr(ptr) }.to_bytes() == name.as_bytes() {
+                let index = unsafe { sys::ncnn_net_get_output_index(self.raw, slot) };
+                if index >= 0 {
+                    output_index = Some(index);
+                    break;
+                }
+            }
+        }
+        match (input_index, output_index) {
+            (Some(index), Some(out)) if index == out => {
+                Ok(BlobId::new(self.graph.clone(), index, BlobKind::Both))
+            }
+            (Some(index), _) => Ok(BlobId::new(self.graph.clone(), index, BlobKind::Input)),
+            (None, Some(index)) => Ok(BlobId::new(self.graph.clone(), index, BlobKind::Output)),
+            (None, None) => Err(Error::invalid("Unknown graph input or output")),
+        }
     }
     /// Returns the effective value of one option on this network.
     ///

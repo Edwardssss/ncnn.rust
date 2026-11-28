@@ -6,6 +6,7 @@ use std::rc::Rc;
 pub(crate) enum BlobKind {
     Input,
     Output,
+    Both,
 }
 /// A graph-specific blob index resolved once before repeated inference.
 /// The token remains invalid after graph replacement, including address reuse.

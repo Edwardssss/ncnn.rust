@@ -183,6 +183,7 @@ impl OptionFlag {
 pub struct Options {
     pub(crate) raw: sys::ncnn_option_t,
     pub(crate) low_copy: Cell<bool>,
+    pub(crate) custom_blob_allocator: Cell<bool>,
     _thread: PhantomData<Rc<()>>,
 }
 impl Options {
@@ -217,6 +218,7 @@ impl Options {
         Ok(Self {
             raw,
             low_copy: Cell::new(true),
+            custom_blob_allocator: Cell::new(false),
             _thread: PhantomData,
         })
     }
@@ -274,6 +276,7 @@ impl Options {
     /// block stores the handle without taking ownership.
     pub unsafe fn set_blob_allocator(&mut self, allocator: &crate::alloc::Pool) -> Result<()> {
         sys::ncnn_option_set_blob_allocator(self.raw, allocator.as_raw());
+        self.custom_blob_allocator.set(true);
         Ok(())
     }
     /// Attaches a pool allocator for layer workspace.

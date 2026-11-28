@@ -197,6 +197,10 @@ impl Device {
         let mut data = std::ptr::null_mut();
         let mut size = 0;
         status(unsafe { sys::ncnn_rs_gpu_cache_save(self.index, &mut data, &mut size) })?;
+        if size == 0 || data.is_null() {
+            unsafe { sys::ncnn_rs_gpu_cache_free(data) };
+            return Ok(Vec::new());
+        }
         let bytes = unsafe { std::slice::from_raw_parts(data, size) }.to_vec();
         unsafe { sys::ncnn_rs_gpu_cache_free(data) };
         Ok(bytes)
@@ -253,7 +257,7 @@ impl Allocator {
         if net.vulkan_device().map(Device::index) != Some(self.0.device.index) {
             return Err(Error::invalid("Network and allocator devices differ"));
         }
-        let raw = unsafe { sys::ncnn_rs_gpu_command_create(self.0.raw, net.as_raw()) };
+        let raw = unsafe { sys::ncnn_rs_gpu_command_create(self.0.raw, net.raw) };
         if raw.is_null() {
             return Err(Error::NativeAt("Vulkan command creation", -1));
         }
