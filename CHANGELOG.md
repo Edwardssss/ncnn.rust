@@ -5,6 +5,37 @@ All notable changes to this project are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each release pins one ncnn release, so a
 library upgrade is a minor change of this crate.
 
+## 0.4.1 - 2026-11-29
+
+### Added
+
+- Offline `docs.rs` builds via pregenerated bindings (`pregenerated/bindings_docsrs.rs` when
+  `DOCS_RS` is set) and `[package.metadata.docs.rs]` metadata in both crate manifests.
+
+### Fixed
+
+- `Mat::into_reshape` now clones external or raw-adopted storage before returning crate-owned
+  storage instead of marking aliased buffers as owned.
+- `Extractor::keeps_extracted_storage` now accounts for custom `Options::set_blob_allocator` and
+  `Extractor::set_blob_allocator` pools so `extract_mat` and `OutputGuard::into_mat` clone away
+  from caller-managed pools.
+- `Device::pipeline_cache` and `ncnn_rs_gpu_cache_save` now handle empty serialized caches without
+  zero-length allocation or slice undefined behavior.
+- `Net::resolve_blob` now returns a dual-kind token when an endpoint name is both a graph input
+  and output.
+- Cleaned up rustdoc comments, `DataReader::from_file` error context, and `api_benchmark`
+  `reshape-consuming` owned-tensor measurement.
+
+### Changed
+
+- `Mat::to_i8` now copies `i8` tensor planes directly in native code without converting through
+  temporary FP32 storage.
+- Eliminated per-request heap `CString` allocations on short endpoint names, deduplicated
+  `Mat::info()` metadata queries, cached `Net` light-mode state, hoisted `Mat::to_f32_typed`
+  conversion loops without zero-initialization, and removed redundant GPU clones in `Command`.
+- Consolidated `docs/` into four core guides (`contracts.md`, `support-matrix.md`,
+  `performance.md`, `troubleshooting.md`).
+
 ## 0.4.0 - 2026-11-17
 
 ### Added
