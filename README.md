@@ -84,7 +84,8 @@ python3 tools/install-sdk.py --platform linux-x64-cpu --dest /opt/ncnn-20261020
 export NCNN_INSTALL_DIR=/opt/ncnn-20261020
 ```
 
-`--list` prints the published archives: `linux-x64-cpu`, `linux-x64-vulkan`, `windows-x64-cpu` and
+`--list` prints the published archives: `linux-x64-cpu`, `linux-x64-vulkan`, `linux-arm64-cpu`,
+`linux-arm64-vulkan`, `windows-x64-cpu`, `windows-x64-vulkan`, `macos-x64-cpu` and
 `macos-arm64-cpu`. The checksum detects a corrupted transfer rather than a substituted release, and
 no build script downloads anything on its own.
 

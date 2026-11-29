@@ -42,11 +42,35 @@ PLATFORMS = {
         "vulkan": True,
         "library": "lib/libncnn.so",
     },
+    "linux-arm64-cpu": {
+        "system": "linux",
+        "machine": "arm64",
+        "vulkan": False,
+        "library": "lib/libncnn.so",
+    },
+    "linux-arm64-vulkan": {
+        "system": "linux",
+        "machine": "arm64",
+        "vulkan": True,
+        "library": "lib/libncnn.so",
+    },
     "windows-x64-cpu": {
         "system": "win32",
         "machine": "x86_64",
         "vulkan": False,
         "library": "bin/ncnn.dll",
+    },
+    "windows-x64-vulkan": {
+        "system": "win32",
+        "machine": "x86_64",
+        "vulkan": True,
+        "library": "bin/ncnn.dll",
+    },
+    "macos-x64-cpu": {
+        "system": "darwin",
+        "machine": "x86_64",
+        "vulkan": False,
+        "library": "lib/libncnn.dylib",
     },
     "macos-arm64-cpu": {
         "system": "darwin",

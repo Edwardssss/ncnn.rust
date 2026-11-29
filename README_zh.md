@@ -78,8 +78,8 @@ python3 tools/install-sdk.py --platform linux-x64-cpu --dest /opt/ncnn-20261020
 export NCNN_INSTALL_DIR=/opt/ncnn-20261020
 ```
 
-`--list` 列出已发布的归档：`linux-x64-cpu`、`linux-x64-vulkan`、`windows-x64-cpu` 与
-`macos-arm64-cpu`。该校验用于发现传输损坏，而不是证明归档未被替换；构建脚本自身不会下载任何东西。
+`--list` 列出已发布的归档：`linux-x64-cpu`、`linux-x64-vulkan`、`linux-arm64-cpu`、`linux-arm64-vulkan`
+、`windows-x64-cpu`、`windows-x64-vulkan`、`macos-x64-cpu` 与 `macos-arm64-cpu`。该校验用于发现传输损坏，而不是证明归档未被替换；构建脚本自身不会下载任何东西。
 
 ## 用法
 

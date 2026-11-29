@@ -3,8 +3,9 @@
 CPU is the default backend. Vulkan is optional and requires a matching SDK and driver. Every target
 consumes an externally installed ncnn `20261020` SDK; `build.rs` rejects other versions unless
 `NCNN_ALLOW_UNTESTED_VERSION=1` is set. `tools/install-sdk.py` installs a published shared-library
-archive (`linux-x64-cpu`, `linux-x64-vulkan`, `windows-x64-cpu`, `macos-arm64-cpu`) and verifies
-its checksum and `platform.h` version.
+archive (`linux-x64-cpu`, `linux-x64-vulkan`, `linux-arm64-cpu`, `linux-arm64-vulkan`,
+`windows-x64-cpu`, `windows-x64-vulkan`, `macos-x64-cpu`, `macos-arm64-cpu`) and verifies its
+checksum and `platform.h` version.
 
 ## ncnn version matrix
 
