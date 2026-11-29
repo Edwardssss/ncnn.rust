@@ -81,9 +81,11 @@ cargo run -p ncnn-rust --example model_regression -- target/model-fixtures ./tar
 ```
 
 - **Known upstream quirks.** `PriorBox_vulkan::upload_model` divides by zero when `aspect_ratios`
-  is omitted ([Tencent/ncnn#7259](https://github.com/Tencent/ncnn/issues/7259)), so fixtures supply
-  both arrays. `MultiHeadAttention` returns `NaN` on ARM64 for 3-D `[4, 4, 1]` operands, so the
-  conformance case uses the 2-D `(embedding, sequence)` form.
+  is omitted in `20261020`
+  ([Tencent/ncnn#7259](https://github.com/Tencent/ncnn/issues/7259), fixed upstream by
+  [Tencent/ncnn#7265](https://github.com/Tencent/ncnn/pull/7265)); fixtures keep supplying both
+  arrays while `20261020` remains pinned. `MultiHeadAttention` returns `NaN` on ARM64 for 3-D
+  `[4, 4, 1]` operands, so the conformance case uses the 2-D `(embedding, sequence)` form.
 
 ## Upgrading the pinned ncnn release
 
