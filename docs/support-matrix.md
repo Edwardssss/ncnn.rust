@@ -92,8 +92,9 @@ cargo run -p ncnn-rust --example model_regression -- target/model-fixtures ./tar
 Crate version migration notes live in [CHANGELOG.md](../CHANGELOG.md). To move the pinned ncnn SDK:
 
 1. Point `NCNN_INSTALL_DIR` at the new SDK and set `NCNN_ALLOW_UNTESTED_VERSION=1`.
-2. Rebuild to regenerate `crates/ncnn-sys` bindings and surface any C/C++ API changes at compile
-   time.
+2. Rebuild with `--features vulkan` to regenerate `crates/ncnn-sys` bindings, surface any
+   C/C++ API changes at compile time, and refresh `crates/ncnn-sys/pregenerated/bindings_docsrs.rs`
+   with `python3 tools/update-docsrs-bindings.py`.
 3. Run `cargo test --workspace` on host and Vulkan (`NCNN_TEST_DEVICE=vulkan`), plus
    `model_regression` against the C++ reference.
 4. Check non-ABI changes: layer parameter keys (`-<23300 + id>`), `type = 0` weight blocks, Vulkan
