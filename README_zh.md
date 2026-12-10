@@ -233,9 +233,9 @@ let values = &buffer[range.start..range.end];
 
 ## 文档
 
-API 文档由 `.github/workflows/docs.yml` 在每次推送到默认分支时生成，发布在
-<https://edwardssss.github.io/ncnn.rust/ncnn_rust/>。同时也支持通过 `DOCS_RS` 环境变量使用预生成
-绑定进行离线 `docs.rs` 构建，无需在沙箱中安装 ncnn SDK。
+已发布版本的 API 文档托管在 <https://docs.rs/ncnn-rust>（通过 `DOCS_RS` 环境变量使用预生成绑定
+构建，无需在沙箱中安装 ncnn SDK），`.github/workflows/docs.yml` 同时会在每次推送到默认分支时将
+`main` 分支镜像发布在 <https://edwardssss.github.io/ncnn.rust/ncnn_rust/>。
 
 - [安全契约](docs/contracts.md)
 - [支持的平台](docs/support-matrix.md)
