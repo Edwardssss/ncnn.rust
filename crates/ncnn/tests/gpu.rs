@@ -6,9 +6,8 @@
 //! parallel tests create devices concurrently and corrupt it. A host without a
 //! Vulkan device skips every case.
 
-use ncnn_rust::gpu::Device;
-use ncnn_rust::TensorWidth;
-use ncnn_rust::{Endpoint, Mat, Net};
+use ncnn_rust::gpu::{Device, Precision};
+use ncnn_rust::{Endpoint, Mat, Net, OptionFlag, Options, TensorWidth, WeightSource};
 
 const PARAM: &str = "7767517\n3 3\nInput a 0 1 a\nInput b 0 1 b\nBinaryOp sum 2 1 a b sum 0=0\n";
 const FLOAT_LAYERS: [(&str, &str); 1] = [(
@@ -165,6 +164,41 @@ fn vulkan_surface_contracts() {
     assert_ne!(device.raw_device_handle(), 0, "device handle");
     assert!(Device::new(devices.len()).is_err(), "index bounds");
 
+    let mut options = Options::new().expect("options");
+    options.vulkan_precision(Precision::Fp32).expect("fp32");
+    options
+        .set_flag(OptionFlag::Fp16Storage, true)
+        .expect("fp16 storage");
+    assert!(options.flag(OptionFlag::Fp16Storage).expect("flag"));
+    assert!(!options.flag(OptionFlag::Fp16Arithmetic).expect("flag"));
+    options.vulkan_precision(Precision::Fp16).expect("fp16");
+    assert!(options.flag(OptionFlag::Fp16Arithmetic).expect("flag"));
+    assert!(!options.flag(OptionFlag::Bf16Storage).expect("flag"));
+
+    let mut checked_net = Net::new().expect("net");
+    checked_net
+        .set_vulkan_device(device.clone())
+        .expect("set device before load");
+    checked_net.load_param(PARAM).expect("load param");
+    checked_net
+        .load_model(WeightSource::EMPTY)
+        .expect("load model");
+    assert!(
+        checked_net.set_vulkan_device(device.clone()).is_err(),
+        "device selection rejected after load"
+    );
+    {
+        let mut ex = checked_net.extractor().expect("extractor");
+        ex.input("a", Mat::from_f32(&[1., 2.], &[2]).expect("a"))
+            .expect("input a");
+        ex.input("b", Mat::from_f32(&[3., 4.], &[2]).expect("b"))
+            .expect("input b");
+        assert!(
+            ex.extract("sum", TensorWidth::Fp32).is_err(),
+            "FP32 guard rejected on Vulkan network"
+        );
+    }
+
     let allocator = device.allocator().expect("allocator");
     assert_eq!(allocator.tensor_bytes(), (0, 0));
 
@@ -235,7 +269,34 @@ fn vulkan_surface_contracts() {
         allocator.tensor_bytes().1 >= 36,
         "peak across the recording"
     );
+
+    // Unsubmitted cancellation and native recording poisoning must not submit work, and
+    // completed outputs must survive allocator drop and network clear.
+    drop(allocator.command(&net).expect("empty command"));
+    let mut cancelled = allocator.command(&net).expect("cancelled command");
+    cancelled.input("a", &a).expect("input a");
+    cancelled.input("b", &b).expect("input b");
+    cancelled.extract("sum").expect("extract sum");
+    drop(cancelled);
+    let mut failed_input = allocator.command(&net).expect("failed input");
+    assert!(failed_input.input("missing", &a).is_err());
+    assert!(failed_input.extract("sum").is_err());
+    assert!(failed_input.wait().is_err());
+    let mut failed_output = allocator.command(&net).expect("failed output");
+    failed_output.input("a", &a).expect("input a");
+    failed_output.input("b", &b).expect("input b");
+    assert!(failed_output.extract("missing").is_err());
+    assert!(failed_output.wait().is_err());
+    drop(allocator);
+    let mut net = net;
+    net.clear();
+    close(
+        &values(&outputs[index].download().expect("surviving output")),
+        [5., 7., 9.],
+        "output survives allocator drop and net clear",
+    );
     drop(outputs);
+    let allocator = device.allocator().expect("allocator");
 
     // Quantized layers read a float weight block followed by one scale per output channel and
     // one input scale. The weight scale leaves `0.25` below one int8 step, so a quantized run
@@ -367,6 +428,28 @@ fn vulkan_surface_contracts() {
     assert!(
         device.set_pipeline_cache(b"not a cache").is_err(),
         "damaged memory cache"
+    );
+    let valid = std::fs::read(&path).expect("read cache");
+    for length in [0, 1, valid.len() / 2, valid.len() - 1] {
+        std::fs::write(&path, &valid[..length]).expect("write truncated cache");
+        assert!(
+            device.load_pipeline_cache(&path).is_err(),
+            "truncated cache length {length}"
+        );
+    }
+    let mut payload = valid.clone();
+    *payload.last_mut().unwrap() ^= 1;
+    std::fs::write(&path, payload).expect("write payload-corrupted cache");
+    assert!(
+        device.load_pipeline_cache(&path).is_err(),
+        "payload corruption"
+    );
+    let mut header = valid;
+    header[0] ^= 1;
+    std::fs::write(&path, header).expect("write header-corrupted cache");
+    assert!(
+        device.load_pipeline_cache(&path).is_err(),
+        "header corruption"
     );
     std::fs::remove_file(&path).expect("remove cache");
 

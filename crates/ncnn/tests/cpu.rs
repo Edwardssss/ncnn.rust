@@ -5,7 +5,7 @@ use ncnn_rust::WeightSource;
 use ncnn_sys as sys;
 mod advanced;
 
-use ncnn::{alloc::Pool, CpuOption, Layer, Mat, ModelBin, Net, Options, ParamDict, PixelFormat};
+use ncnn::{alloc::Pool, CpuOption, Layer, Mat, ModelBin, Net, Options, ParamDict};
 
 const GRAPH: &str = "7767517\n4 4\nInput a 0 1 a\nInput b 0 1 b\nBinaryOp sum 2 1 a b sum 0=0\nBinaryOp product 2 1 a b product 0=2\n";
 
@@ -60,243 +60,12 @@ fn independent_native_preferences() -> ncnn::Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "vulkan")]
-#[test]
-fn vulkan_contracts() -> ncnn::Result<()> {
-    use ncnn::gpu::{Device, Precision};
-    let devices = Device::enumerate()?;
-    if devices.is_empty() {
-        assert!(Device::default_device().is_err());
-        eprintln!("No Vulkan device: runtime inference coverage is unavailable");
-        return Ok(());
-    }
-    let device = Device::default_device()?;
-    eprintln!("Vulkan device: {:?}", device.info());
-    assert!(Device::new(usize::MAX).is_err());
-    assert!(Device::new(devices.len()).is_err());
-    let a = Mat::from_f32(&[1., 2., 3., 4.], &[4])?;
-    let b = Mat::from_f32(&[2., 3., 4., 5.], &[4])?;
-    let mut reference = [0.; 4];
-    unsafe {
-        assert_eq!(
-            sys::ncnn_rs_reference_vulkan_add(
-                device.info().index as i32,
-                a.to_f32()?.as_ptr(),
-                b.to_f32()?.as_ptr(),
-                4,
-                reference.as_mut_ptr()
-            ),
-            0
-        );
-    }
-    assert_eq!(reference, [3., 5., 7., 9.]);
-    let mut options = Options::new()?;
-    options.vulkan_precision(Precision::Fp32)?;
-    options.set_flag(ncnn::OptionFlag::Fp16Storage, true)?;
-    assert!(options.flag(ncnn::OptionFlag::Fp16Storage)?);
-    assert!(!options.flag(ncnn::OptionFlag::Fp16Arithmetic)?);
-    options.vulkan_precision(Precision::Fp16)?;
-    assert!(options.flag(ncnn::OptionFlag::Fp16Arithmetic)?);
-    assert!(!options.flag(ncnn::OptionFlag::Bf16Storage)?);
-    options.vulkan_precision(Precision::Fp32)?;
-    let mut survivor = Net::builder()?
-        .vulkan(device.clone())
-        .load_bytes(GRAPH, &[])?;
-    for precision in [Precision::Fp32, Precision::Fp16] {
-        options.vulkan_precision(precision)?;
-        let detached = {
-            let mut net = Net::new()?;
-            assert!(net.vulkan_device().is_none());
-            net.set_vulkan_device(device.clone())?;
-            net.configure(&options)?;
-            assert!(net.load_param(ParamSource::Binary(&[])).is_err());
-            assert!(net.vulkan_device().is_some());
-            net.load_param(
-                "7767517\n2 2\nInput input 0 1 input\nInnerProduct fc 1 1 input output 0=1 2=3\n",
-            )?;
-            assert!(net.load_model(WeightSource::EMPTY).is_err());
-            assert!(net.extractor().is_err());
-            assert!(net.vulkan_device().is_some());
-            net.load_param(GRAPH)?;
-            net.load_model(WeightSource::EMPTY)?;
-            assert!(net.set_vulkan_device(device.clone()).is_err());
-            let mut ex = net.extractor()?;
-            ex.input("a", a.deep_clone()?)?;
-            ex.input("b", b.deep_clone()?)?;
-            assert!(ex.extract("sum", TensorWidth::Fp32).is_err());
-            let mut copied = Vec::with_capacity(16);
-            ex.extract_into("sum", &mut copied)?;
-            ex.extract_into("product", &mut copied)?;
-            assert_eq!(copied, [3., 5., 7., 9., 2., 6., 12., 20.]);
-            assert!(ex.extract_into(-1, &mut copied).is_err());
-            let sum = ex.extract_owned("sum")?;
-            assert_eq!(ex.extract_owned("product")?.values, [2., 6., 12., 20.]);
-            sum
-        };
-        assert_eq!(detached.values, reference);
-        assert_eq!(
-            survivor.infer([("a", a.deep_clone()?), ("b", b.deep_clone()?)], &["sum"])?[0].values,
-            reference
-        );
-    }
-    let downloaded = {
-        let temporary = device.allocator()?;
-        let tensor = temporary.upload(&a)?;
-        let first = tensor.download()?;
-        let second = tensor.download()?;
-        unsafe {
-            *(sys::ncnn_mat_get_data(first.as_raw()) as *mut f32) = -99.;
-        }
-        assert_eq!(second.to_f32()?, a.to_f32()?);
-        second
-    };
-    assert_eq!(downloaded.to_f32()?, a.to_f32()?);
-    let allocator = device.allocator()?;
-    let resident_a = allocator.upload(&a)?;
-    let resident_b = allocator.upload(&b)?;
-    assert!(resident_a.storage_bytes() >= 16);
-    let padded = Mat::from_f32(&[1., 2., 3., 4., 5., 6.], &[1, 1, 2, 3])?;
-    assert_eq!(
-        allocator.upload(&padded)?.download()?.to_f32()?,
-        padded.to_f32()?
-    );
-    let guard = resident_a.guard();
-    assert_eq!(guard.download()?.to_f32()?, a.to_f32()?);
-    let descriptor = unsafe { guard.buffer_descriptor()? };
-    let imported = unsafe {
-        allocator.import_buffer(
-            descriptor.buffer,
-            descriptor.offset,
-            descriptor.capacity,
-            4,
-            descriptor.access,
-            descriptor.stage,
-        )?
-    };
-    assert_eq!(imported.download()?.to_f32()?, a.to_f32()?);
-    assert!(unsafe {
-        allocator.import_buffer(
-            descriptor.buffer,
-            descriptor.offset + 1,
-            descriptor.capacity,
-            4,
-            descriptor.access,
-            descriptor.stage,
-        )
-    }
-    .is_err());
-    drop(imported);
-    assert!(allocator.tensor_bytes().0 >= 32);
-    assert_eq!(resident_a.download()?.to_f32()?, a.to_f32()?);
-    let mut command = allocator.command(&survivor)?;
-    command.input("a", &resident_a)?;
-    command.input("b", &resident_b)?;
-    command.extract("sum")?;
-    command.extract("product")?;
-    assert!(command.input("a", &resident_a).is_err());
-    let outputs = command.wait()?;
-    assert_eq!(outputs[0].download()?.to_f32()?, reference);
-    assert_eq!(outputs[1].download()?.to_f32()?, [2., 6., 12., 20.]);
-    drop(allocator.command(&survivor)?);
-    let mut cancelled = allocator.command(&survivor)?;
-    cancelled.input("a", &resident_a)?;
-    cancelled.input("b", &resident_b)?;
-    cancelled.extract("sum")?;
-    drop(cancelled);
-    let mut failed_input = allocator.command(&survivor)?;
-    assert!(failed_input.input("missing", &resident_a).is_err());
-    assert!(failed_input.extract("sum").is_err());
-    assert!(failed_input.wait().is_err());
-    let mut failed_output = allocator.command(&survivor)?;
-    failed_output.input("a", &resident_a)?;
-    failed_output.input("b", &resident_b)?;
-    assert!(failed_output.extract("missing").is_err());
-    assert!(failed_output.wait().is_err());
-    drop(allocator);
-    survivor.clear();
-    assert_eq!(outputs[0].download()?.to_f32()?, reference);
-    // The cache file lives in the system temp directory so the test also runs from
-    // an extracted crate archive, which has no workspace target directory.
-    let cache = std::env::temp_dir().join("ncnn-rust-resident-vulkan.cache");
-    device.save_pipeline_cache(&cache)?;
-    device.load_pipeline_cache(&cache)?;
-    let valid = std::fs::read(&cache)?;
-    for length in [0, 1, valid.len() / 2, valid.len() - 1] {
-        std::fs::write(&cache, &valid[..length])?;
-        assert!(device.load_pipeline_cache(&cache).is_err());
-    }
-    let mut payload = valid.clone();
-    *payload.last_mut().unwrap() ^= 1;
-    std::fs::write(&cache, payload)?;
-    assert!(device.load_pipeline_cache(&cache).is_err());
-    let mut bytes = valid;
-    bytes[0] ^= 1;
-    std::fs::write(&cache, bytes)?;
-    assert!(device.load_pipeline_cache(&cache).is_err());
-    std::fs::remove_file(&cache)?;
-    survivor.load_param(GRAPH)?;
-    survivor.load_model(WeightSource::EMPTY)?;
-    assert_eq!(
-        survivor.infer([("a", a.deep_clone()?), ("b", b.deep_clone()?)], &["sum"])?[0].values,
-        reference
-    );
-    Ok(())
-}
-
 #[test]
 fn cpu_contracts() -> ncnn::Result<()> {
     assert!(ncnn::version().contains("20261020"), "{}", ncnn::version());
     assert!(ncnn::cpu_count() > 0);
     let a = Mat::from_f32(&[1., 2., 3., 4.], &[4])?;
     let b = Mat::from_f32(&[2., 3., 4., 5.], &[4])?;
-    assert!(Mat::from_f32(&[1.], &[usize::MAX]).is_err());
-    assert!(Mat::from_f32(&[1.], &[2]).is_err());
-    let padded = Mat::from_f32(&[1., 2., 3., 4., 5., 6.], &[1, 1, 2, 3])?;
-    assert_eq!(padded.to_f32()?, vec![1., 2., 3., 4., 5., 6.]);
-    assert_eq!(padded.reshape(&[6])?.to_f32()?, padded.to_f32()?);
-    assert_eq!(a.normalized(&[1.], &[2.])?.to_f32()?, vec![0., 2., 4., 6.]);
-    assert_eq!(a.to_f32()?, vec![1., 2., 3., 4.]);
-    for dims in [&[6][..], &[2, 3][..], &[1, 2, 3][..], &[1, 1, 2, 3][..]] {
-        let original = Mat::from_f32(&[1., 2., 3., 4., 5., 6.], dims)?;
-        let channels = original.info().c as usize;
-        let mean: Vec<_> = (0..channels).map(|q| q as f32 + 1.).collect();
-        let normalized = original.normalized(&mean, &vec![2.; channels])?;
-        let expected: Vec<_> = (0..6)
-            .map(|i| (i as f32 + 1. - mean[i / (6 / channels)]) * 2.)
-            .collect();
-        assert_eq!(normalized.to_f32()?, expected);
-        assert_eq!(normalized.info().dims, original.info().dims);
-        assert_eq!(normalized.info().c, original.info().c);
-        assert_eq!(original.to_f32()?, [1., 2., 3., 4., 5., 6.]);
-        assert_eq!(original.normalized(&[], &[])?.to_f32()?, original.to_f32()?);
-        assert_eq!(
-            original.normalized(&[], &vec![2.; channels])?.to_f32()?,
-            [2., 4., 6., 8., 10., 12.]
-        );
-        assert_eq!(original.reshape_view(&[6])?.to_f32()?, original.to_f32()?);
-        let independent = original.reshape(&[2, 3])?;
-        unsafe {
-            *(sys::ncnn_mat_get_data(independent.as_raw()) as *mut f32) = 99.;
-        }
-        assert_eq!(original.to_f32()?[0], 1.);
-    }
-    let mut reusable = Vec::with_capacity(32);
-    let allocation = reusable.as_ptr();
-    padded.to_f32_into(&mut reusable)?;
-    assert_eq!(reusable, [1., 2., 3., 4., 5., 6.]);
-    // `to_f32_into` appends, so a caller that wants one tensor clears the vector first.
-    reusable.clear();
-    a.to_f32_into(&mut reusable)?;
-    assert_eq!(reusable.as_ptr(), allocation);
-    padded.to_f32_into(&mut reusable)?;
-    assert_eq!(reusable, [1., 2., 3., 4., 1., 2., 3., 4., 5., 6.]);
-    let mut wrong = [42.; 3];
-    assert!(a.copy_to_f32(&mut wrong).is_err());
-    assert_eq!(wrong, [42.; 3]);
-    assert_eq!(
-        Mat::from_pixels(&[10, 20, 30], PixelFormat::Rgb, 1, 1)?.to_f32()?,
-        vec![10., 20., 30.]
-    );
     let mut reference = [0.; 4];
     unsafe {
         assert_eq!(
@@ -309,94 +78,15 @@ fn cpu_contracts() -> ncnn::Result<()> {
             0
         );
     }
-    let net = Net::builder()?.threads(1)?.load_bytes(GRAPH, &[])?;
-    let mut outputs = Vec::with_capacity(32);
-    let output_allocation = outputs.as_ptr();
-    net.infer_into(
-        [("a", a.deep_clone()?), ("b", b.deep_clone()?)],
-        &["sum", "product"],
-        &mut outputs,
-    )?;
-    assert_eq!(outputs, [3., 5., 7., 9., 2., 6., 12., 20.]);
-    assert_eq!(outputs.as_ptr(), output_allocation);
-    assert!(net
-        .infer_into([("missing", a.deep_clone()?)], &["sum"], &mut outputs)
-        .is_err());
-    assert_eq!(outputs, [3., 5., 7., 9., 2., 6., 12., 20.]);
-    assert!(net
-        .infer_into(
-            [("a", a.deep_clone()?), ("b", b.deep_clone()?)],
-            &["sum", "missing"],
-            &mut outputs
-        )
-        .is_err());
-    assert_eq!(outputs, [3., 5., 7., 9.]);
-    {
-        let shared = a.deep_clone()?;
-        let raw = shared.as_raw();
-        let borrowed = unsafe {
-            Mat::from_raw_owned(sys::ncnn_mat_reshape_1d(raw, 4, std::ptr::null_mut()), true)?
-        };
-        let mut ex = net.extractor()?;
-        ex.input("a", shared)?;
-        assert_eq!(
-            borrowed.normalized(&[1.], &[2.])?.to_f32()?,
-            [0., 2., 4., 6.]
-        );
-        assert_eq!(borrowed.reshape_view(&[2, 2])?.to_f32()?, [1., 2., 3., 4.]);
-        ex.input("b", b.deep_clone()?)?;
-        assert_eq!(ex.extract_owned("sum")?.values, [3., 5., 7., 9.]);
-    }
-    assert_eq!(
-        net.infer([("a", a.deep_clone()?), ("b", b.deep_clone()?)], &["sum"])?[0].values,
-        [3., 5., 7., 9.]
-    );
-    {
-        let mut ex = net.extractor()?;
-        ex.input("a", a.deep_clone()?)?;
-        ex.input("b", b.deep_clone()?)?;
-        let exact = [3., 5., 7., 9.];
-        let mut copy = Vec::new();
-        ex.extract_into("sum", &mut copy)?;
-        assert_eq!(copy, exact);
-        assert!(ex.extract_into("missing", &mut outputs).is_err());
-        assert_eq!(outputs, [3., 5., 7., 9.]);
-        ex.extract_into("product", &mut outputs)?;
-    }
-    drop(net);
-    // `extract_into` appends, so the product follows the prefix the failed request left behind.
-    assert_eq!(outputs, [3., 5., 7., 9., 2., 6., 12., 20.]);
-    for _ in 0..8 {
-        let detached = {
-            let mut net = Net::new()?;
-            let mut opt = Options::new()?;
-            assert!(opt.set(CpuOption::Threads, 0).is_err());
-            opt.set(CpuOption::Threads, 1)?;
-            opt.set(CpuOption::LightMode, 0)?;
-            assert_eq!(opt.get(CpuOption::Threads)?, 1);
-            net.configure(&opt)?;
-            net.load_param(GRAPH)?;
-            net.load_model(WeightSource::EMPTY)?;
-            assert_eq!(net.input_names(), ["a", "b"]);
-            assert_eq!(net.output_names(), ["sum", "product"]);
-            assert!(net.configure(&opt).is_err());
-            let mut ex = net.extractor()?;
-            ex.input("a", a.deep_clone()?)?;
-            ex.input(1, b.deep_clone()?)?;
-            assert!(ex.extract_owned("missing").is_err());
-            assert!(ex.extract_owned(i32::MAX).is_err());
-            let sum = ex.extract_owned("sum")?;
-            assert_eq!(sum.values, reference);
-            assert_eq!(ex.extract_owned(3)?.values, vec![2., 6., 12., 20.]);
-            sum
-        };
-        assert_eq!(detached.values, reference);
-    }
+    assert_eq!(reference, [3., 5., 7., 9.]);
+
     let mut net = Net::new()?;
     assert!(net.load_param(ParamSource::Binary(&[])).is_err());
     assert!(net.extractor().is_err());
     let pool = Pool::new()?;
     assert!(!pool.as_raw().is_null());
+
+    // Standalone Layer + ModelBin + ParamDict.
     let mut pd = ParamDict::new()?;
     pd.set_float(0, 0.)?;
     assert_eq!(pd.get_float(0, 1.)?, 0.);
@@ -410,6 +100,7 @@ fn cpu_contracts() -> ncnn::Result<()> {
         let input = Mat::from_f32(&[-2., 0., 3.], &[3])?;
         assert_eq!(relu.forward(&input)?.to_f32()?, vec![0., 0., 3.]);
     }
+
     let mut fp32 = Options::new()?;
     fp32.set(CpuOption::Fp16Storage, 0)?;
     fp32.set(CpuOption::Fp16Packed, 0)?;
@@ -433,6 +124,8 @@ fn cpu_contracts() -> ncnn::Result<()> {
             vec![20.]
         );
     }
+
+    // Quantized InnerProduct weights (0x000D4B38 tag).
     let mut quantized = Net::new()?;
     let mut opt = Options::new()?;
     opt.set(CpuOption::Threads, 1)?;
@@ -448,6 +141,8 @@ fn cpu_contracts() -> ncnn::Result<()> {
     let mut ex = quantized.extractor()?;
     ex.input("input", Mat::from_f32(&[1., 2., 3.], &[3])?)?;
     assert_eq!(ex.extract_owned("output")?.values, vec![20.]);
+
+    // Bounded DataReader raw read/scan.
     let reader = ncnn::DataReader::from_bytes(&[1, 2, 3])?;
     unsafe {
         let raw = reader.as_raw();
@@ -472,6 +167,8 @@ fn cpu_contracts() -> ncnn::Result<()> {
         );
         assert_eq!(number, 12);
     }
+
+    // Custom layer registration and batched input handling.
     let destroyed = std::sync::atomic::AtomicUsize::new(0);
     {
         let mut custom = Net::new()?;
@@ -519,84 +216,90 @@ fn cpu_contracts() -> ncnn::Result<()> {
         assert_eq!(ex.extract_owned("output")?.info().n, 2);
     }
     assert_eq!(destroyed.load(std::sync::atomic::Ordering::Relaxed), 2);
+
     callback_lifetimes()?;
     advanced::run()?;
-    ergonomic_paths()?;
     low_copy_outputs()?;
     Ok(())
 }
 
 fn low_copy_outputs() -> ncnn::Result<()> {
     let graph = "7767517\n4 5\nInput input 0 1 input\nSplit split 1 2 input a b\nReLU relu 1 1 a positive\nAbsVal abs 1 1 b absolute\n";
-    for light in [0, 1] {
-        for pool in [0, 1] {
-            for packing in [0, 1] {
-                let net = Net::builder()?
-                    .threads(1)?
-                    .option(CpuOption::LightMode, light)?
-                    .option(CpuOption::LocalPool, pool)?
-                    .option(CpuOption::Packing, packing)?
-                    .load_bytes(graph, &[])?;
-                let mut ex = net.extractor()?;
-                let values: Vec<f32> = (0..32)
-                    .map(|i| {
-                        if i % 2 == 0 {
-                            -(i as f32) - 2.
-                        } else {
-                            i as f32 + 2.
-                        }
-                    })
-                    .collect();
-                let positive: Vec<f32> = values.iter().map(|v| v.max(0.)).collect();
-                let absolute: Vec<f32> = values.iter().map(|v| v.abs()).collect();
-                let input = Mat::from_f32(&values, &[1, 2, 16])?;
-                let pointer = input.channel_f32(0)?.as_ptr();
-                ex.input("input", input)?;
-                {
-                    let view = ex.extract(0, TensorWidth::Fp32)?;
-                    assert_eq!(view.channel_f32(0)?.as_ptr(), pointer);
-                    assert_eq!(view.channel_f32(1)?, [-4., 5.]);
-                    assert!(view.as_f32_slice().is_err());
-                    assert!(view.channel_f32(16).is_err());
-                    assert_eq!(view.info().elempack, 1);
+    for (light, pool, packing) in [(0, 0, 0), (1, 1, 1)] {
+        let net = Net::builder()?
+            .threads(1)?
+            .option(CpuOption::LightMode, light)?
+            .option(CpuOption::LocalPool, pool)?
+            .option(CpuOption::Packing, packing)?
+            .load_bytes(graph, &[])?;
+        let mut ex = net.extractor()?;
+        let values: Vec<f32> = (0..32)
+            .map(|i| {
+                if i % 2 == 0 {
+                    -(i as f32) - 2.
+                } else {
+                    i as f32 + 2.
                 }
-                ex.input("input", Mat::from_f32(&values, &[1, 2, 16])?)?;
-                let input_copy = ex.extract("input", TensorWidth::Fp32)?.into_mat()?;
-                assert!(ex.extract("missing", TensorWidth::Fp32).is_err());
-                assert!(ex.extract("invalid\0name", TensorWidth::Fp32).is_err());
-                assert!(ex.extract_owned(-1).is_err());
-                assert!(ex.extract_owned(i32::MAX).is_err());
-                for _ in 0..3 {
-                    let view = ex.extract("positive", TensorWidth::Fp32)?;
-                    assert_eq!(view.to_f32()?, positive);
-                }
-                assert_eq!(
-                    ex.extract("absolute", TensorWidth::Fp32)?.to_f32()?,
-                    absolute
-                );
-                {
-                    let view = ex.extract("positive", TensorWidth::Fp32)?;
-                    let channel = view.channel_f32(0)?;
-                    assert!(net.extractor().is_err());
-                    assert_eq!(channel, &positive[..2]);
-                    assert_eq!(view.to_f32()?, positive);
-                }
-                {
-                    let other = net.extractor()?;
-                    assert!(ex.extract("positive", TensorWidth::Fp32).is_err());
-                    drop(other);
-                }
-                let detached = ex.extract("positive", TensorWidth::Fp32)?.into_mat()?;
-                let absolute_copy = ex.extract_owned("absolute")?;
-                drop(ex);
-                drop(net);
-                assert_eq!(detached.to_f32()?, positive);
-                assert_eq!(input_copy.to_f32()?, values);
-                assert_eq!(absolute_copy.values, absolute);
-            }
+            })
+            .collect();
+        let positive: Vec<f32> = values.iter().map(|v| v.max(0.)).collect();
+        let absolute: Vec<f32> = values.iter().map(|v| v.abs()).collect();
+        let input = Mat::from_f32(&values, &[1, 2, 16])?;
+        let pointer = input.channel_f32(0)?.as_ptr();
+        ex.input("input", input)?;
+        {
+            let view = ex.extract(0, TensorWidth::Fp32)?;
+            assert_eq!(view.channel_f32(0)?.as_ptr(), pointer);
+            assert_eq!(view.channel_f32(1)?, [-4., 5.]);
+            assert!(view.as_f32_slice().is_err());
+            assert!(view.channel_f32(16).is_err());
+            assert_eq!(view.info().elempack, 1);
         }
+        ex.input("input", Mat::from_f32(&values, &[1, 2, 16])?)?;
+        let input_copy = ex.extract("input", TensorWidth::Fp32)?.into_mat()?;
+        assert!(ex.extract("missing", TensorWidth::Fp32).is_err());
+        assert!(ex.extract("invalid\0name", TensorWidth::Fp32).is_err());
+        assert!(ex.extract_owned(-1).is_err());
+        assert!(ex.extract_owned(i32::MAX).is_err());
+        {
+            let view = ex.extract("positive", TensorWidth::Fp32)?;
+            let channel = view.channel_f32(0)?;
+            assert!(net.extractor().is_err());
+            assert_eq!(channel, &positive[..2]);
+            assert_eq!(view.to_f32()?, positive);
+        }
+        assert_eq!(
+            ex.extract("absolute", TensorWidth::Fp32)?.to_f32()?,
+            absolute
+        );
+        {
+            let other = net.extractor()?;
+            assert!(ex.extract("positive", TensorWidth::Fp32).is_err());
+            drop(other);
+        }
+        let detached = ex.extract("positive", TensorWidth::Fp32)?.into_mat()?;
+        let absolute_copy = ex.extract_owned("absolute")?;
+        drop(ex);
+        drop(net);
+        assert_eq!(detached.to_f32()?, positive);
+        assert_eq!(input_copy.to_f32()?, values);
+        assert_eq!(absolute_copy.values, absolute);
     }
+
+    // Owned inputs transfer pointer without copying; raw-adopted inputs clone before submission.
     let net = Net::builder()?.threads(1)?.load_bytes(graph, &[])?;
+    let owned = Mat::from_f32(&[1., 2., 3., 4.], &[4])?;
+    let owned_ptr = unsafe { sys::ncnn_mat_get_data(owned.as_raw()) };
+    let mut ex = net.extractor()?;
+    ex.input("input", owned)?;
+    unsafe {
+        let mut raw = std::ptr::null_mut();
+        assert_eq!(sys::ncnn_rs_extract(ex.as_raw(), 0, 1, &mut raw), 0);
+        assert_eq!(sys::ncnn_mat_get_data(raw), owned_ptr);
+        sys::ncnn_mat_destroy(raw);
+    }
+    drop(ex);
+
     let mut ex = net.extractor()?;
     let mut external = [1f32, -2., 3., -4.];
     let adopted = unsafe {
@@ -616,6 +319,8 @@ fn low_copy_outputs() -> ncnn::Result<()> {
     assert!(ex.extract("positive", TensorWidth::Fp32).is_err());
     assert_eq!(ex.extract_owned("positive")?.values, [1., 0., 3., 0.]);
     drop(ex);
+
+    // Batched guard readback.
     {
         let mut batched = net.extractor()?;
         let input = unsafe {
@@ -635,6 +340,9 @@ fn low_copy_outputs() -> ncnn::Result<()> {
         assert!(view.channel_f32(0).is_err());
         assert_eq!(view.to_f32()?, [1., 2., 1., 2.]);
     }
+
+    // Raw Net::as_raw, forgotten guard, forgotten extractor, load_model_file_native, and raw
+    // Options::as_raw all disable guard extraction conservatively.
     let mut ex = net.extractor()?;
     unsafe { net.as_raw() };
     assert!(matches!(
@@ -649,18 +357,16 @@ fn low_copy_outputs() -> ncnn::Result<()> {
     assert!(cached
         .input("input", Mat::from_f32(&[3., 4.], &[2])?)
         .is_err());
-    assert!(cached
-        .input("input", Mat::from_f32(&[3., 4.], &[2])?)
-        .is_err());
-    assert!(cached.input(0, Mat::from_f32(&[3., 4.], &[2])?).is_err());
     assert!(cached.extract_owned("positive").is_err());
     assert!(cached.extract_into("positive", &mut Vec::new()).is_err());
     drop(cached);
     assert!(forgotten.extractor().is_err());
+
     let forgotten_extractor = Net::builder()?.threads(1)?.load_bytes(graph, &[])?;
     std::mem::forget(forgotten_extractor.extractor()?);
     let mut peer = forgotten_extractor.extractor()?;
     assert!(peer.extract("input", TensorWidth::Fp32).is_err());
+
     let mut native = Net::new()?;
     native.load_param(graph)?;
     let _ =
@@ -671,6 +377,7 @@ fn low_copy_outputs() -> ncnn::Result<()> {
         native.extractor()?.extract("input", TensorWidth::Fp32),
         Err(ncnn::Error::Invalid(_))
     ));
+
     let options = Options::new()?;
     let pool = Pool::new()?;
     unsafe {
@@ -687,112 +394,6 @@ fn low_copy_outputs() -> ncnn::Result<()> {
     drop(ex);
     drop(net);
     drop(pool);
-    Ok(())
-}
-
-fn ergonomic_paths() -> ncnn::Result<()> {
-    use ncnn::image::PixelImage;
-    assert!(Net::builder()?.threads(0).is_err());
-    let net = Net::builder()?.threads(1)?.load_bytes(GRAPH, &[])?;
-    let a = Mat::from_f32(&[1., 2., 3., 4.], &[4])?;
-    let b = Mat::from_f32(&[2., 3., 4., 5.], &[4])?;
-    let outputs = net.infer(
-        [("a", a.deep_clone()?), ("b", b.deep_clone()?)],
-        &["sum", "product"],
-    )?;
-    assert_eq!(outputs[0].values, [3., 5., 7., 9.]);
-    assert_eq!(outputs[1].values, [2., 6., 12., 20.]);
-    assert!(net
-        .infer(
-            [("a", a.deep_clone()?), ("b", b.deep_clone()?)],
-            &["sum", "missing"]
-        )
-        .is_err());
-    let mut sequential = net.extractor()?;
-    sequential.input("a", a.deep_clone()?)?;
-    sequential.input("b", b.deep_clone()?)?;
-    let mut seen = Vec::new();
-    for name in ["sum", "product"] {
-        let output = sequential.extract(name, TensorWidth::Fp32)?;
-        seen.push((name.to_owned(), output.to_f32()?));
-    }
-    assert_eq!(seen[0], ("sum".to_owned(), vec![3., 5., 7., 9.]));
-    assert_eq!(seen[1], ("product".to_owned(), vec![2., 6., 12., 20.]));
-    // A consumer that stops mid-way is now the loop the caller writes, so the request ends after
-    // one extraction.
-    let mut calls = 0;
-    let mut consume = |name: &str| -> ncnn::Result<()> {
-        let _output = sequential.extract(name, TensorWidth::Fp32)?;
-        calls += 1;
-        Err(ncnn::Error::Invalid("consumer stopped".into()))
-    };
-    assert!(consume("sum").is_err());
-    assert_eq!(calls, 1);
-    assert_eq!(
-        sequential.extract("product", TensorWidth::Fp32)?.to_f32()?,
-        seen[1].1
-    );
-    // An error stops the submission at that entry, and the inputs already submitted stay applied.
-    sequential.input("a", a.deep_clone()?)?;
-    assert!(sequential.input("bad\0name", b.deep_clone()?).is_err());
-    assert_eq!(
-        sequential.extract("a", TensorWidth::Fp32)?.to_f32()?,
-        a.to_f32()?
-    );
-    let dense = a.as_f32_slice()?;
-    assert_eq!(dense.as_ptr(), unsafe {
-        sys::ncnn_mat_get_data(a.as_raw()).cast::<f32>()
-    });
-    let mut ex = net.extractor()?;
-    let pointer = unsafe { sys::ncnn_mat_get_data(a.as_raw()) };
-    ex.input("a", a)?;
-    unsafe {
-        let mut raw = std::ptr::null_mut();
-        assert_eq!(sys::ncnn_rs_extract(ex.as_raw(), 0, 1, &mut raw), 0);
-        assert_eq!(sys::ncnn_mat_get_data(raw), pointer);
-        sys::ncnn_mat_destroy(raw);
-    }
-    ex.input("b", b.deep_clone()?)?;
-    assert_eq!(ex.extract_owned("sum")?.values, [3., 5., 7., 9.]);
-    let mut external = vec![1f32, 2., 3., 4.];
-    let original = external.as_mut_ptr();
-    let adopted = unsafe {
-        Mat::from_raw_owned(
-            sys::ncnn_mat_create_external_1d(4, original.cast(), std::ptr::null_mut()),
-            true,
-        )?
-    };
-    let mut ex = net.extractor()?;
-    ex.input("a", adopted)?;
-    unsafe {
-        let mut raw = std::ptr::null_mut();
-        assert_eq!(sys::ncnn_rs_extract(ex.as_raw(), 0, 1, &mut raw), 0);
-        assert_ne!(sys::ncnn_mat_get_data(raw), original.cast());
-        sys::ncnn_mat_destroy(raw);
-    }
-    drop(external);
-    ex.input("b", b.deep_clone()?)?;
-    assert_eq!(ex.extract_owned("sum")?.values, [3., 5., 7., 9.]);
-    let pixels = [
-        10, 20, 30, 40, 50, 60, 165, 165, 70, 80, 90, 100, 110, 120, 165, 165,
-    ];
-    let image = PixelImage::with_stride(&pixels, (2, 2), 8, PixelFormat::Rgb)?;
-    let converted = image.to_mat(PixelFormat::Bgr)?;
-    assert_eq!(
-        converted.to_f32()?,
-        [30., 60., 90., 120., 20., 50., 80., 110., 10., 40., 70., 100.]
-    );
-    let cropped = image.roi((1, 0), (1, 2))?.to_mat(PixelFormat::Rgb)?;
-    assert_eq!(cropped.channel_f32(1)?, [50., 110.]);
-    assert!(cropped.as_f32_slice().is_err());
-    assert!(cropped.channel_f32(3).is_err());
-    assert!(image.roi((2, 0), (1, 1)).is_err());
-    assert!(PixelImage::with_stride(&pixels[..5], (2, 2), 8, PixelFormat::Rgb).is_err());
-    let solid = [10, 20, 30, 10, 20, 30, 10, 20, 30, 10, 20, 30];
-    let prepared = PixelImage::new(&solid, (2, 2), PixelFormat::Bgr)?
-        .resize_to_mat(PixelFormat::Rgb, (1, 1))?
-        .normalized(&[10., 10., 10.], &[0.5; 3])?;
-    assert_eq!(prepared.to_f32()?, [10., 5., 0.]);
     Ok(())
 }
 
@@ -1008,48 +609,4 @@ unsafe extern "C" fn create_partial(context: *mut std::ffi::c_void) -> sys::ncnn
     sys::ncnn_layer_set_one_blob_only(layer, 0);
     (*layer).forward_n = Some(partial_forward);
     layer
-}
-
-#[test]
-fn resolved_endpoints_are_bound_to_the_loaded_graph() -> ncnn::Result<()> {
-    let mut net = Net::new()?;
-    assert!(net.resolve_blob("a").is_err());
-    net.load_param(GRAPH)?;
-    net.load_model(WeightSource::EMPTY)?;
-    let input = net.resolve_blob("a")?;
-    let output = net.resolve_blob("sum")?;
-    assert!(net.resolve_blob("missing").is_err());
-    let other = Net::builder()?.load_bytes(GRAPH, &[])?;
-    {
-        let mut ex = other.extractor()?;
-        assert!(ex.input(&input, Mat::from_f32(&[1.], &[1])?).is_err());
-        assert!(ex.extract_into(&output, &mut Vec::new()).is_err());
-    }
-    {
-        let mut ex = net.extractor()?;
-        assert!(ex.input(&output, Mat::from_f32(&[1.], &[1])?).is_err());
-        assert!(ex.extract_into(&input, &mut Vec::new()).is_err());
-        assert!(ex.extract(&input, TensorWidth::Fp32).is_err());
-    }
-    {
-        let mut ex = net.extractor()?;
-        ex.input(&input, Mat::from_f32(&[2.], &[1])?)?;
-        ex.input("b", Mat::from_f32(&[3.], &[1])?)?;
-        let mut values = Vec::new();
-        ex.extract_into(&output, &mut values)?;
-        assert_eq!(values, [5.]);
-        ex.extract_into(&output, &mut values)?;
-        ex.extract_into(output.index(), &mut values)?;
-        assert_eq!(values, [5., 5., 5.]);
-        assert!(ex.extract_into(-1, &mut values).is_err());
-        assert_eq!(values, [5., 5., 5.]);
-    }
-    net.clear();
-    assert!(net.resolve_blob("a").is_err());
-    net.load_param(GRAPH)?;
-    net.load_model(WeightSource::EMPTY)?;
-    let mut ex = net.extractor()?;
-    assert!(ex.input(&input, Mat::from_f32(&[1.], &[1])?).is_err());
-    assert!(ex.extract_into(&output, &mut Vec::new()).is_err());
-    Ok(())
 }

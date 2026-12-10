@@ -423,39 +423,65 @@ fn reshape_view_borrows_initialised_values() {
 
 #[test]
 fn endpoint_forms_address_the_same_blobs() {
-    let net = sum_net();
+    let mut net = sum_net();
 
-    let mut extractor = net.extractor().unwrap();
-    extractor.input("a", operands().0).unwrap();
-    extractor.input("b", operands().1).unwrap();
-    let by_name = extractor.extract_owned("sum").unwrap().values;
+    let by_name = {
+        let mut extractor = net.extractor().unwrap();
+        extractor.input("a", operands().0).unwrap();
+        extractor.input("b", operands().1).unwrap();
+        extractor.extract_owned("sum").unwrap().values
+    };
 
     let a = net.resolve_blob("a").unwrap();
     let b = net.resolve_blob("b").unwrap();
     let sum = net.resolve_blob("sum").unwrap();
-    let mut extractor = net.extractor().unwrap();
-    extractor.input(Endpoint::Blob(&a), operands().0).unwrap();
-    extractor.input(Endpoint::Blob(&b), operands().1).unwrap();
-    let by_blob = extractor
-        .extract_owned(Endpoint::Blob(&sum))
-        .unwrap()
-        .values;
+    let by_blob = {
+        let mut extractor = net.extractor().unwrap();
+        extractor.input(Endpoint::Blob(&a), operands().0).unwrap();
+        extractor.input(Endpoint::Blob(&b), operands().1).unwrap();
+        extractor
+            .extract_owned(Endpoint::Blob(&sum))
+            .unwrap()
+            .values
+    };
 
-    let mut extractor = net.extractor().unwrap();
-    extractor
-        .input(Endpoint::Index(a.index()), operands().0)
-        .unwrap();
-    extractor
-        .input(Endpoint::Index(b.index()), operands().1)
-        .unwrap();
-    let by_index = extractor
-        .extract_owned(Endpoint::Index(sum.index()))
-        .unwrap()
-        .values;
+    let by_index = {
+        let mut extractor = net.extractor().unwrap();
+        extractor
+            .input(Endpoint::Index(a.index()), operands().0)
+            .unwrap();
+        extractor
+            .input(Endpoint::Index(b.index()), operands().1)
+            .unwrap();
+        extractor
+            .extract_owned(Endpoint::Index(sum.index()))
+            .unwrap()
+            .values
+    };
 
     assert_eq!(by_name, [5., 7., 9.]);
     assert_eq!(by_blob, by_name);
     assert_eq!(by_index, by_name);
+
+    // BlobId tokens reject foreign graphs, wrong endpoint kinds, and cleared/reloaded graphs.
+    let other = sum_net();
+    {
+        let mut ex = other.extractor().unwrap();
+        assert!(ex.input(&a, operands().0).is_err());
+        assert!(ex.extract_into(&sum, &mut Vec::new()).is_err());
+    }
+    {
+        let mut ex = net.extractor().unwrap();
+        assert!(ex.input(&sum, operands().0).is_err());
+        assert!(ex.extract_into(&a, &mut Vec::new()).is_err());
+        assert!(ex.extract(&a, TensorWidth::Fp32).is_err());
+    }
+    net.clear();
+    assert!(net.resolve_blob("a").is_err());
+    net.load(PARAM, ncnn_rust::WeightSource::EMPTY).unwrap();
+    let mut ex = net.extractor().unwrap();
+    assert!(ex.input(&a, operands().0).is_err());
+    assert!(ex.extract_into(&sum, &mut Vec::new()).is_err());
 }
 
 #[test]
@@ -588,6 +614,45 @@ fn pixels_round_trip_through_a_tensor() {
     assert!(short.is_err(), "a stride below one row is rejected");
     let wrong_format = tensor.to_pixels(ncnn_rust::PixelFormat::Gray, 6, &mut out);
     assert!(wrong_format.is_err(), "a channel mismatch is rejected");
+
+    let strided = [
+        10, 20, 30, 40, 50, 60, 165, 165, 70, 80, 90, 100, 110, 120, 165, 165,
+    ];
+    let image =
+        ncnn_rust::image::PixelImage::with_stride(&strided, (2, 2), 8, ncnn_rust::PixelFormat::Rgb)
+            .unwrap();
+    assert_eq!(
+        image
+            .to_mat(ncnn_rust::PixelFormat::Bgr)
+            .unwrap()
+            .to_f32()
+            .unwrap(),
+        [30., 60., 90., 120., 20., 50., 80., 110., 10., 40., 70., 100.]
+    );
+    let cropped = image
+        .roi((1, 0), (1, 2))
+        .unwrap()
+        .to_mat(ncnn_rust::PixelFormat::Rgb)
+        .unwrap();
+    assert_eq!(cropped.channel_f32(1).unwrap(), [50., 110.]);
+    assert!(cropped.as_f32_slice().is_err());
+    assert!(cropped.channel_f32(3).is_err());
+    assert!(image.roi((2, 0), (1, 1)).is_err());
+    assert!(ncnn_rust::image::PixelImage::with_stride(
+        &strided[..5],
+        (2, 2),
+        8,
+        ncnn_rust::PixelFormat::Rgb
+    )
+    .is_err());
+    let solid = [10, 20, 30, 10, 20, 30, 10, 20, 30, 10, 20, 30];
+    let prepared = ncnn_rust::image::PixelImage::new(&solid, (2, 2), ncnn_rust::PixelFormat::Bgr)
+        .unwrap()
+        .resize_to_mat(ncnn_rust::PixelFormat::Rgb, (1, 1))
+        .unwrap()
+        .normalized(&[10., 10., 10.], &[0.5; 3])
+        .unwrap();
+    assert_eq!(prepared.to_f32().unwrap(), [10., 5., 0.]);
 }
 
 #[test]
