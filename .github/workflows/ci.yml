@@ -50,8 +50,26 @@ jobs:
       - name: Install toolchain (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install cmake llvm
-          echo "LIBCLANG_PATH=$(brew --prefix llvm)/lib" >> "$GITHUB_ENV"
+          if ! command -v cmake >/dev/null 2>&1; then
+            brew install cmake
+          fi
+          xcode_dir="$(xcode-select -p)"
+          llvm_lib=""
+          for candidate in \
+            "$xcode_dir/Toolchains/XcodeDefault.xctoolchain/usr/lib" \
+            "/Library/Developer/CommandLineTools/usr/lib" \
+            "/opt/homebrew/opt/llvm/lib" \
+            "/usr/local/opt/llvm/lib"; do
+            if [ -f "$candidate/libclang.dylib" ]; then
+              llvm_lib="$candidate"
+              break
+            fi
+          done
+          if [ -z "$llvm_lib" ]; then
+            brew install llvm
+            llvm_lib="$(brew --prefix llvm)/lib"
+          fi
+          echo "LIBCLANG_PATH=$llvm_lib" >> "$GITHUB_ENV"
 
       - name: Install toolchain (Windows)
         if: runner.os == 'Windows'
