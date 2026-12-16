@@ -220,8 +220,7 @@ fn utf8_path(path: &Path) -> Result<CString> {
 /// it, so such a graph returns wrong values instead of failing. The check runs when a request starts,
 /// which is the first point that knows both the graph and the option.
 pub(crate) fn reject_light_mode(net: &Net) -> Result<()> {
-    let shared = net.shared_blobs()?;
-    let Some(blob) = shared.first() else {
+    let Some(blob) = net.first_shared_blob()? else {
         return Ok(());
     };
     Err(Error::invalid(format!(
@@ -275,6 +274,8 @@ pub struct Net {
     /// Light mode releases a bottom blob after its first consumer, so a graph that reads the same
     /// blob twice cannot run that way. The list is filled on first use and dropped by `clear`.
     shared_blobs: RefCell<Option<Vec<String>>>,
+    /// Exposed input and output blob indices, computed once per load.
+    exposed_endpoints: RefCell<Option<(Vec<i32>, Vec<i32>)>>,
     /// Pools the network installed through [`NetBuilder::reuse_blob_memory`].
     ///
     /// The native option block stores the allocator handles without owning them, and the native
@@ -292,6 +293,24 @@ pub struct Net {
 struct NetPools {
     blob: crate::alloc::Pool,
     workspace: crate::alloc::Pool,
+}
+/// Keeps borrowed input wrappers alive for one request without heap allocation for 0–1 inputs.
+enum BorrowedStorage {
+    None,
+    One(Mat),
+    Many(Vec<Mat>),
+}
+impl BorrowedStorage {
+    fn push(&mut self, mat: Mat) {
+        match std::mem::replace(self, Self::None) {
+            Self::None => *self = Self::One(mat),
+            Self::One(first) => *self = Self::Many(vec![first, mat]),
+            Self::Many(mut list) => {
+                list.push(mat);
+                *self = Self::Many(list);
+            }
+        }
+    }
 }
 /// Configures a network and loads its model in one expression.
 ///
@@ -587,8 +606,8 @@ impl Net {
         &self,
         extractor: &mut Extractor<'_>,
         inputs: impl IntoIterator<Item = (impl AsRef<str>, impl Into<Input<'a>>)>,
-    ) -> Result<Vec<Mat>> {
-        let mut storage = Vec::new();
+    ) -> Result<BorrowedStorage> {
+        let mut storage = BorrowedStorage::None;
         for (name, input) in inputs {
             let name = Endpoint::Name(name.as_ref());
             match input.into() {
@@ -633,6 +652,7 @@ impl Net {
             #[cfg(feature = "vulkan")]
             device: None,
             shared_blobs: RefCell::new(None),
+            exposed_endpoints: RefCell::new(None),
             pools: None,
             custom_blob_allocator: false,
             light_mode: false,
@@ -810,6 +830,33 @@ impl Net {
         self.loaded = false;
         self.ready = false;
         *self.shared_blobs.borrow_mut() = None;
+        *self.exposed_endpoints.borrow_mut() = None;
+    }
+    pub(crate) fn is_exposed_index(&self, index: i32, input: bool) -> Result<bool> {
+        if !self.ready {
+            return Err(Error::invalid(
+                "Load the graph and weights before using blob indices",
+            ));
+        }
+        if index < 0 {
+            return Ok(false);
+        }
+        if self.exposed_endpoints.borrow().is_none() {
+            let input_count = unsafe { sys::ncnn_net_get_input_count(self.raw) }.max(0);
+            let mut inputs = Vec::with_capacity(input_count as usize);
+            for slot in 0..input_count {
+                inputs.push(unsafe { sys::ncnn_net_get_input_index(self.raw, slot) });
+            }
+            let output_count = unsafe { sys::ncnn_net_get_output_count(self.raw) }.max(0);
+            let mut outputs = Vec::with_capacity(output_count as usize);
+            for slot in 0..output_count {
+                outputs.push(unsafe { sys::ncnn_net_get_output_index(self.raw, slot) });
+            }
+            *self.exposed_endpoints.borrow_mut() = Some((inputs, outputs));
+        }
+        let cache = self.exposed_endpoints.borrow();
+        let (inputs, outputs) = cache.as_ref().expect("populated above");
+        Ok(inputs.contains(&index) || (!input && outputs.contains(&index)))
     }
     /// Resolves an exposed graph input or output without retaining a CString.
     ///

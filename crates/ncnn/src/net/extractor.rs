@@ -95,29 +95,14 @@ impl Extractor<'_> {
         Ok(blob.index())
     }
     fn ensure_exposed_index(&self, index: i32, input: bool) -> Result<()> {
-        if !self._net.ready {
-            return Err(Error::invalid(
-                "Load the graph and weights before using blob indices",
-            ));
+        if self._net.is_exposed_index(index, input)? {
+            return Ok(());
         }
-        let kind_inputs = unsafe { sys::ncnn_net_get_input_count(self._net.raw) };
-        for slot in 0..kind_inputs {
-            if index >= 0 && unsafe { sys::ncnn_net_get_input_index(self._net.raw, slot) } == index
-            {
-                return Ok(());
-            }
-        }
-        if input {
-            return Err(Error::invalid("Index is not an exposed input"));
-        }
-        let outputs = unsafe { sys::ncnn_net_get_output_count(self._net.raw) };
-        for slot in 0..outputs {
-            if index >= 0 && unsafe { sys::ncnn_net_get_output_index(self._net.raw, slot) } == index
-            {
-                return Ok(());
-            }
-        }
-        Err(Error::invalid("Index is not an exposed output"))
+        Err(Error::invalid(if input {
+            "Index is not an exposed input"
+        } else {
+            "Index is not an exposed output"
+        }))
     }
     fn ensure_not_reserved(&self) -> Result<()> {
         if self._net.guard.output_borrowed.get() {

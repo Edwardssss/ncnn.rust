@@ -1244,3 +1244,41 @@ fn passthrough_graph_resolves_shared_input_output_blob() {
         [1.0, 2.0, 3.0]
     );
 }
+
+#[test]
+fn exposed_index_cache_updates_across_clear_and_reload() {
+    let mut net = ncnn_rust::NetBuilder::with_options(ncnn_rust::Options::new().unwrap())
+        .threads(1)
+        .unwrap()
+        .load_bytes(
+            "7767517\n2 2\nInput input 0 1 input\nReLU relu 1 1 input output\n",
+            &[],
+        )
+        .unwrap();
+    let in_idx = net.resolve_blob("input").unwrap().index();
+    let out_idx = net.resolve_blob("output").unwrap().index();
+    assert_ne!(in_idx, out_idx);
+
+    {
+        let mut ex = net.extractor().unwrap();
+        ex.input(in_idx, Mat::from_f32(&[-1.0, 2.0], &[2]).unwrap())
+            .unwrap();
+        assert_eq!(ex.extract_owned(out_idx).unwrap().values, [0.0, 2.0]);
+        assert!(ex
+            .input(out_idx, Mat::from_f32(&[1.0, 2.0], &[2]).unwrap())
+            .is_err());
+    }
+
+    net.clear();
+    net.load(
+        ncnn_rust::ParamSource::Text("7767517\n1 1\nInput x 0 1 x\n"),
+        ncnn_rust::WeightSource::Bytes(&[]),
+    )
+    .unwrap();
+    let new_idx = net.resolve_blob("x").unwrap().index();
+    let mut ex = net.extractor().unwrap();
+    ex.input(new_idx, Mat::from_f32(&[3.0, 4.0], &[2]).unwrap())
+        .unwrap();
+    assert_eq!(ex.extract_owned(new_idx).unwrap().values, [3.0, 4.0]);
+    assert!(ex.extract_owned(out_idx).is_err());
+}
