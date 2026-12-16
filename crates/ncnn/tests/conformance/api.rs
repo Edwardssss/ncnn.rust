@@ -312,6 +312,10 @@ fn tensor_views_alias_the_source() {
         .unwrap();
     assert_eq!(buffer[ranges[0].values.clone()], [0., 2.]);
     assert_eq!(signed.to_f32().unwrap(), [-1., 2., -3., 4.]);
+
+    let reshaped_source = Mat::from_f32(&[1., 2., 3., 4.], &[1, 2, 2]).unwrap();
+    let reshaped_view = reshaped_source.reshape_view(&[4]).unwrap();
+    assert_eq!(reshaped_view.as_f32_slice().unwrap(), [1., 2., 3., 4.]);
 }
 
 #[test]
@@ -415,13 +419,6 @@ fn param_dict_round_trips_every_entry_kind() {
 }
 
 #[test]
-fn reshape_view_borrows_initialised_values() {
-    let mat = Mat::from_f32(&[1., 2., 3., 4.], &[1, 2, 2]).unwrap();
-    let view = mat.reshape_view(&[4]).unwrap();
-    assert_eq!(view.as_f32_slice().unwrap(), [1., 2., 3., 4.]);
-}
-
-#[test]
 fn endpoint_forms_address_the_same_blobs() {
     let mut net = sum_net();
 
@@ -473,15 +470,39 @@ fn endpoint_forms_address_the_same_blobs() {
     {
         let mut ex = net.extractor().unwrap();
         assert!(ex.input(&sum, operands().0).is_err());
+        assert!(ex.input(sum.index(), operands().0).is_err());
         assert!(ex.extract_into(&a, &mut Vec::new()).is_err());
         assert!(ex.extract(&a, TensorWidth::Fp32).is_err());
     }
     net.clear();
     assert!(net.resolve_blob("a").is_err());
     net.load(PARAM, ncnn_rust::WeightSource::EMPTY).unwrap();
+    {
+        let mut ex = net.extractor().unwrap();
+        assert!(ex.input(&a, operands().0).is_err());
+        assert!(ex.extract_into(&sum, &mut Vec::new()).is_err());
+    }
+
+    // Clearing and reloading a different topology refreshes the exposed index cache too,
+    // including a passthrough graph whose input and output share one blob.
+    net.clear();
+    net.load(
+        ncnn_rust::ParamSource::Text("7767517\n1 1\nInput x 0 1 x\n"),
+        ncnn_rust::WeightSource::EMPTY,
+    )
+    .unwrap();
+    let pass_id = net.resolve_blob("x").unwrap();
     let mut ex = net.extractor().unwrap();
-    assert!(ex.input(&a, operands().0).is_err());
-    assert!(ex.extract_into(&sum, &mut Vec::new()).is_err());
+    ex.input(&pass_id, Mat::from_f32(&[1.0, 2.0, 3.0], &[3]).unwrap())
+        .unwrap();
+    assert_eq!(ex.extract_owned(&pass_id).unwrap().values, [1.0, 2.0, 3.0]);
+    ex.input(pass_id.index(), Mat::from_f32(&[3.0, 4.0], &[2]).unwrap())
+        .unwrap();
+    assert_eq!(
+        ex.extract_owned(pass_id.index()).unwrap().values,
+        [3.0, 4.0]
+    );
+    assert!(ex.extract_owned(sum.index()).is_err());
 }
 
 #[test]
@@ -1052,6 +1073,14 @@ fn consuming_helpers_keep_the_storage_a_tensor_already_owns() {
     let copied = external.into_normalized(&[1.0], &[2.0]).unwrap();
     assert_eq!(copied.to_f32().unwrap(), [6.0f32; 6]);
     assert_eq!(borrowed, [4.0f32; 6]);
+
+    let mut reshaped_ext = unsafe { Mat::from_external(&borrowed, &[6]) }
+        .unwrap()
+        .into_reshape(&[2, 3])
+        .unwrap();
+    reshaped_ext.fill(99.0).unwrap();
+    assert_eq!(borrowed, [4.0f32; 6]);
+    assert_eq!(reshaped_ext.to_f32().unwrap(), [99.0; 6]);
 }
 
 #[test]
@@ -1114,29 +1143,6 @@ fn flatten_and_packing_rewrite_the_layout() {
 }
 
 #[test]
-fn allocator_options_attach_pools() {
-    let mut options = ncnn_rust::Options::new().unwrap();
-    let blobs = ncnn_rust::alloc::Pool::new().unwrap();
-    let workspace = ncnn_rust::alloc::Pool::new().unwrap();
-    let cache = ncnn_rust::alloc::Pool::new().unwrap();
-    unsafe {
-        options.set_blob_allocator(&blobs).unwrap();
-        options.set_workspace_allocator(&workspace).unwrap();
-        options.set_kvcache_allocator(&cache).unwrap();
-    }
-    let net = ncnn_rust::NetBuilder::with_options(options)
-        .threads(1)
-        .unwrap()
-        .load_bytes(PARAM, &[])
-        .unwrap();
-    let (input_a, input_b) = operands();
-    let mut extractor = net.extractor().unwrap();
-    extractor.input("a", input_a).unwrap();
-    extractor.input("b", input_b).unwrap();
-    assert_eq!(extractor.extract_owned("sum").unwrap().values, [5., 7., 9.]);
-}
-
-#[test]
 fn affine_helpers_place_and_warp_pixels() {
     let from = [[0.0f32, 0.0], [1.0, 0.0], [0.0, 1.0]];
     let to = [[0.0f32, 0.0], [2.0, 0.0], [0.0, 2.0]];
@@ -1173,22 +1179,16 @@ fn affine_helpers_place_and_warp_pixels() {
 }
 
 #[test]
-fn into_reshape_clones_external_storage() {
-    let source = vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
-    let external = unsafe { Mat::from_external(&source, &[6]).unwrap() };
-    let mut reshaped = external.into_reshape(&[2, 3]).unwrap();
-    reshaped.fill(99.0).unwrap();
-    assert_eq!(source, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
-    assert_eq!(reshaped.to_f32().unwrap(), [99.0; 6]);
-}
-
-#[test]
 fn custom_blob_allocator_outputs_survive_pool_drop() {
     let options_output = {
         let mut options = ncnn_rust::Options::new().unwrap();
         let blobs = Pool::new().unwrap();
+        let workspace = Pool::new().unwrap();
+        let cache = Pool::new().unwrap();
         unsafe {
             options.set_blob_allocator(&blobs).unwrap();
+            options.set_workspace_allocator(&workspace).unwrap();
+            options.set_kvcache_allocator(&cache).unwrap();
         }
         let net = ncnn_rust::NetBuilder::with_options(options)
             .threads(1)
@@ -1203,6 +1203,8 @@ fn custom_blob_allocator_outputs_survive_pool_drop() {
         drop(extractor);
         drop(net);
         drop(blobs);
+        drop(workspace);
+        drop(cache);
         mat
     };
     assert_eq!(options_output.to_f32().unwrap(), [5., 7., 9.]);
@@ -1225,60 +1227,4 @@ fn custom_blob_allocator_outputs_survive_pool_drop() {
         mat
     };
     assert_eq!(extractor_output.to_f32().unwrap(), [5., 7., 9.]);
-}
-
-#[test]
-fn passthrough_graph_resolves_shared_input_output_blob() {
-    let net = ncnn_rust::NetBuilder::with_options(ncnn_rust::Options::new().unwrap())
-        .threads(1)
-        .unwrap()
-        .load_bytes("7767517\n1 1\nInput x 0 1 x\n", &[])
-        .unwrap();
-    let id = net.resolve_blob("x").unwrap();
-    let mut extractor = net.extractor().unwrap();
-    extractor
-        .input(&id, Mat::from_f32(&[1.0, 2.0, 3.0], &[3]).unwrap())
-        .unwrap();
-    assert_eq!(
-        extractor.extract_owned(&id).unwrap().values,
-        [1.0, 2.0, 3.0]
-    );
-}
-
-#[test]
-fn exposed_index_cache_updates_across_clear_and_reload() {
-    let mut net = ncnn_rust::NetBuilder::with_options(ncnn_rust::Options::new().unwrap())
-        .threads(1)
-        .unwrap()
-        .load_bytes(
-            "7767517\n2 2\nInput input 0 1 input\nReLU relu 1 1 input output\n",
-            &[],
-        )
-        .unwrap();
-    let in_idx = net.resolve_blob("input").unwrap().index();
-    let out_idx = net.resolve_blob("output").unwrap().index();
-    assert_ne!(in_idx, out_idx);
-
-    {
-        let mut ex = net.extractor().unwrap();
-        ex.input(in_idx, Mat::from_f32(&[-1.0, 2.0], &[2]).unwrap())
-            .unwrap();
-        assert_eq!(ex.extract_owned(out_idx).unwrap().values, [0.0, 2.0]);
-        assert!(ex
-            .input(out_idx, Mat::from_f32(&[1.0, 2.0], &[2]).unwrap())
-            .is_err());
-    }
-
-    net.clear();
-    net.load(
-        ncnn_rust::ParamSource::Text("7767517\n1 1\nInput x 0 1 x\n"),
-        ncnn_rust::WeightSource::Bytes(&[]),
-    )
-    .unwrap();
-    let new_idx = net.resolve_blob("x").unwrap().index();
-    let mut ex = net.extractor().unwrap();
-    ex.input(new_idx, Mat::from_f32(&[3.0, 4.0], &[2]).unwrap())
-        .unwrap();
-    assert_eq!(ex.extract_owned(new_idx).unwrap().values, [3.0, 4.0]);
-    assert!(ex.extract_owned(out_idx).is_err());
 }
