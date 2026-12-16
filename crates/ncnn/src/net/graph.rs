@@ -266,13 +266,32 @@ impl Net {
     /// [`Net::extractor`](Self::extractor) reject enabling light mode while this list is not empty,
     /// and the result is cached until the graph is cleared or loaded again.
     pub fn shared_blobs(&self) -> Result<Vec<String>> {
+        self.populate_shared_blobs()?;
+        Ok(self
+            .shared_blobs
+            .borrow()
+            .as_ref()
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    pub(crate) fn first_shared_blob(&self) -> Result<Option<String>> {
+        self.populate_shared_blobs()?;
+        Ok(self
+            .shared_blobs
+            .borrow()
+            .as_ref()
+            .and_then(|shared| shared.first().cloned()))
+    }
+
+    fn populate_shared_blobs(&self) -> Result<()> {
         if !self.ready {
             return Err(Error::invalid(
                 "Load parameters and weights before reading the graph",
             ));
         }
-        if let Some(cached) = self.shared_blobs.borrow().clone() {
-            return Ok(cached);
+        if self.shared_blobs.borrow().is_some() {
+            return Ok(());
         }
         let mut counts =
             vec![0u32; unsafe { sys::ncnn_rs_net_blob_count(self.raw) }.max(0) as usize];
@@ -344,7 +363,7 @@ impl Net {
                 );
             }
         }
-        *self.shared_blobs.borrow_mut() = Some(shared.clone());
-        Ok(shared)
+        *self.shared_blobs.borrow_mut() = Some(shared);
+        Ok(())
     }
 }
